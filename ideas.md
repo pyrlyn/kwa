@@ -3,19 +3,6 @@
 Not approved by the creator. Nothing here moves into `roadmap.md` or `plan/` without the
 creator's word.
 
-## Ship T01 as several pull requests
-
-T01 is estimated at six weeks and covers the decoder, the validator, the internal IR, the
-module and instance model and a first interpreter loop. One pull request of that size is hard to
-review and stays unmerged for a long time. The README's Phase 0 exit criteria already describe a
-smaller first slice: a Kotlin/Native CLI that loads a module, rejects malformed binaries and
-prints its exports, with the project layout and CI. Proposed split, each slice its own subtask
-and pull request, each opened after the previous one is merged:
-
-1. `T01.1` — project layout, build, CI, binary decoder for the module structure, `inspect` CLI.
-2. `T01.2` — validation against the official type system.
-3. `T01.3` — internal IR, module and instance model, first interpreter loop.
-
 ## Add Chasm to the "existing runtimes" research
 
 The README compares KWA with Wasmtime, Wasmer, WAMR, wasm3 and WasmEdge. It does not mention

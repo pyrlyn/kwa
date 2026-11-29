@@ -20,5 +20,8 @@ names and in commit messages. The README holds the full description, dependencie
 of each task; `task.md` links to it instead of repeating it.
 
 A task that is not in the README takes the next id after the highest one in use (`T22` is the
-first free id). A slice of a README task that ships as its own pull request takes a subtask id
-(`T01.1`, `T01.2`). Ids are never reused.
+first free id). Ids are never reused.
+
+A README task that is too large for one reviewable pull request is split into subtasks
+(`T01.1`, `T01.2`), each with its own folder, branch and pull request. A subtask's pull request
+is opened after the previous one is merged. The creator approved this for T01.
