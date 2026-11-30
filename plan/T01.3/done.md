@@ -1,6 +1,6 @@
 # T01.3. Done
 
-Pull request: PR_LINK
+Pull request: https://github.com/pyrlyn/kwa/pull/5
 
 ## What was done
 
