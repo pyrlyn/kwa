@@ -1,0 +1,7 @@
+# Official core tests that scripts/spec.py does not run yet.
+#
+# One entry per line: <target> <reason>. The target is relative to third_party/spec/test/core:
+# a directory (`simd/`), a script (`names.wast`) or one command of a script by its line
+# (`names.wast:12`). An entry that matches nothing fails a full run, so the list cannot rot.
+
+simd/ vector instructions are task T11
