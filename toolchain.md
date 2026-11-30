@@ -11,7 +11,8 @@ request that starts using it.
 | JDK 21 (Temurin) | mise | Runs Gradle | https://github.com/adoptium/temurin-build |
 | Gradle 9.7.1 | The committed wrapper (`./gradlew`); the version is pinned in `gradle/wrapper/gradle-wrapper.properties` | Build and test runner | https://github.com/gradle/gradle |
 | Kotlin/Native compiler 2.4.21 | Downloaded by the Kotlin Gradle plugin into `~/.konan` on the first native build | Compiles `runtime` and `cli` to native code | https://github.com/JetBrains/kotlin |
-| wasm-tools | mise | Rebuilds `testdata/*.wasm` from its `.wat` source; not needed to build or test | https://github.com/bytecodealliance/wasm-tools |
+| wasm-tools 1.263.0 | mise; in CI the `wasm-tools/setup` action | Converts the official `.wast` tests for `scripts/spec.py` and rebuilds `testdata/*.wasm` from its `.wat` source; not needed to build or to run the unit tests | https://github.com/bytecodealliance/wasm-tools |
+| Python 3 | mise; preinstalled on the CI runners | Runs `scripts/spec.py`; standard library only | https://github.com/python/cpython |
 
 ## Packages
 
@@ -29,3 +30,10 @@ request that starts using it.
 | `actions/checkout` v7.0.1 | CI | https://github.com/actions/checkout | Checks the repository out |
 | `actions/setup-java` v6.3.0 | CI | https://github.com/actions/setup-java | Installs the JDK and caches Gradle downloads |
 | `actions/cache` v6.1.0 | CI | https://github.com/actions/cache | Caches the Kotlin/Native compiler in `~/.konan` |
+| `bytecodealliance/actions/wasm-tools/setup` v1.1.3 | CI | https://github.com/bytecodealliance/actions | Installs the pinned `wasm-tools` |
+
+### Git submodules
+
+| Package | Where | Source | Why here |
+| --- | --- | --- | --- |
+| `WebAssembly/spec` at tag `wg-2.0` | local (`third_party/spec`) | https://github.com/WebAssembly/spec | The official core tests, run by `scripts/spec.py` |

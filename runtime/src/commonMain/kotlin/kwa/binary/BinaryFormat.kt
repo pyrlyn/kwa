@@ -55,14 +55,64 @@ internal const val KIND_TABLE = 0x01
 internal const val KIND_MEMORY = 0x02
 internal const val KIND_GLOBAL = 0x03
 
+/** Stands in a block type for "no parameters and no results". */
+internal const val BLOCK_TYPE_EMPTY = 0x40
+
+// Opcodes of the instructions with their own decoding rule. The operators without one carry their
+// opcode in the enums of kwa.module (NumericOp, LoadOp, StoreOp).
+internal const val OP_UNREACHABLE = 0x00
+internal const val OP_NOP = 0x01
+internal const val OP_BLOCK = 0x02
+internal const val OP_LOOP = 0x03
+internal const val OP_IF = 0x04
+internal const val OP_ELSE = 0x05
 internal const val OP_END = 0x0B
+internal const val OP_BR = 0x0C
+internal const val OP_BR_IF = 0x0D
+internal const val OP_BR_TABLE = 0x0E
+internal const val OP_RETURN = 0x0F
+internal const val OP_CALL = 0x10
+internal const val OP_CALL_INDIRECT = 0x11
+internal const val OP_DROP = 0x1A
+internal const val OP_SELECT = 0x1B
+internal const val OP_SELECT_TYPED = 0x1C
+internal const val OP_LOCAL_GET = 0x20
+internal const val OP_LOCAL_SET = 0x21
+internal const val OP_LOCAL_TEE = 0x22
 internal const val OP_GLOBAL_GET = 0x23
+internal const val OP_GLOBAL_SET = 0x24
+internal const val OP_TABLE_GET = 0x25
+internal const val OP_TABLE_SET = 0x26
+internal const val OP_MEMORY_SIZE = 0x3F
+internal const val OP_MEMORY_GROW = 0x40
 internal const val OP_I32_CONST = 0x41
 internal const val OP_I64_CONST = 0x42
 internal const val OP_F32_CONST = 0x43
 internal const val OP_F64_CONST = 0x44
 internal const val OP_REF_NULL = 0xD0
+internal const val OP_REF_IS_NULL = 0xD1
 internal const val OP_REF_FUNC = 0xD2
+
+/** Introduces the instructions numbered by the u32 that follows it. */
+internal const val OP_PREFIX_MISC = 0xFC
+
+/** Introduces the vector instructions, which are not supported yet. */
+internal const val OP_PREFIX_VECTOR = 0xFD
+
+// Codes after OP_PREFIX_MISC. The codes below these are the saturating truncations of NumericOp.
+internal const val MISC_MEMORY_INIT: UInt = 8u
+internal const val MISC_DATA_DROP: UInt = 9u
+internal const val MISC_MEMORY_COPY: UInt = 10u
+internal const val MISC_MEMORY_FILL: UInt = 11u
+internal const val MISC_TABLE_INIT: UInt = 12u
+internal const val MISC_ELEM_DROP: UInt = 13u
+internal const val MISC_TABLE_COPY: UInt = 14u
+internal const val MISC_TABLE_GROW: UInt = 15u
+internal const val MISC_TABLE_SIZE: UInt = 16u
+internal const val MISC_TABLE_FILL: UInt = 17u
+
+/** The byte the format reserves where a later version puts a memory index. */
+internal const val RESERVED_ZERO = 0x00
 
 // An element segment's flags field is a bit set; the meaning of the second bit depends on the first.
 internal const val ELEMENT_FLAG_NOT_ACTIVE = 0x01

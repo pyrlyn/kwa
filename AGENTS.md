@@ -24,8 +24,9 @@ creator.
 - One task, one branch, one pull request into `main`. No stacked pull requests.
 - Write the test (or a minimal failing example) first, then the implementation. Every task has
   tests.
-- Before opening a pull request, build and run every test locally. Put the commands and their
-  output in the pull request description.
+- Before opening a pull request, build and run every test locally: `./gradlew check`,
+  `scripts/smoke.sh` and `scripts/spec.py` (see [`docs/usage.md`](docs/usage.md#tests)). Put the
+  commands and their output in the pull request description.
 - Commit and push often.
 - Do not merge. The creator merges, by squash, on an explicit command. Never push to `main`
   directly, never use `--admin`, never force-push.

@@ -1,4 +1,5 @@
-# KWA: build, unit tests and the CLI smoke test on macOS (Apple Silicon) and Linux x86_64.
+# KWA: build, unit tests, the CLI smoke test and the official core tests on macOS (Apple Silicon)
+# and Linux x86_64.
 name: ci
 on:
   pull_request:
@@ -26,6 +27,9 @@ jobs:
             link-task: linkReleaseExecutableLinuxX64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # third_party/spec: the official tests, pinned by the submodule commit.
+          submodules: true
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -41,3 +45,9 @@ jobs:
         run: ./gradlew check :cli:${{ matrix.link-task }} --console=plain
       - name: Smoke test the executable
         run: scripts/smoke.sh cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe
+      # Converts the .wast scripts of the official tests; the version decides how, so it is pinned.
+      - uses: bytecodealliance/actions/wasm-tools/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: "1.263.0"
+      - name: Official core tests
+        run: python3 scripts/spec.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe

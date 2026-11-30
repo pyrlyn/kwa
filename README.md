@@ -6,16 +6,18 @@ KWA is not Kotlin/Wasm. Kotlin/Wasm compiles Kotlin *to* WebAssembly. KWA does t
 
 ## Status
 
-KWA is at Phase 0 of the [roadmap](#phased-roadmap). It decodes the module structure of a WebAssembly 2.0 binary, rejects malformed input with a reason and a byte offset, and prints a module's exports. Instruction decoding, validation and execution do not exist yet.
+KWA has passed Phase 0 of the [roadmap](#phased-roadmap) and is working on Phase 1. It decodes a WebAssembly 2.0 binary (without SIMD), rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and prints a module's exports. The decoder and the validator pass the official core tests for malformed and invalid modules. Execution does not exist yet.
 
 ```sh
 ./gradlew check                                   # build and run the tests
 ./gradlew :cli:linkReleaseExecutableMacosArm64    # or :cli:linkReleaseExecutableLinuxX64
 cli/build/bin/macosArm64/releaseExecutable/kwa.kexe inspect testdata/exports.wasm
+cli/build/bin/macosArm64/releaseExecutable/kwa.kexe validate testdata/exports.wasm
 ```
 
 - [docs/usage.md](docs/usage.md) — building, the `kwa` command, tests, limits.
 - [docs/decoder.md](docs/decoder.md) — what the binary decoder accepts and how it reports malformed input.
+- [docs/validation.md](docs/validation.md) — what the validator checks and how it reports invalid modules.
 - [docs/decisions/](docs/decisions/) — architectural decision records.
 
 ## Goal and scope

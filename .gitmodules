@@ -1,0 +1,4 @@
+[submodule "third_party/spec"]
+	path = third_party/spec
+	url = https://github.com/WebAssembly/spec
+	shallow = true

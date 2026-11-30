@@ -7,6 +7,8 @@ private const val LEB_PAYLOAD_BITS = 7
 private const val LEB_PAYLOAD_MASK = 0x7F
 private const val LEB_CONTINUATION_BIT = 0x80
 
+private const val S33_BITS = 33
+
 private const val HEX_RADIX = 16
 private const val HEX_BYTE_DIGITS = 2
 
@@ -46,6 +48,12 @@ internal class ByteReader(
         return bytes[position++].toInt() and BYTE_MASK
     }
 
+    /** The next byte as an unsigned value, without moving past it. */
+    fun peekByte(): Int {
+        need(1, "a byte")
+        return bytes[position].toInt() and BYTE_MASK
+    }
+
     fun readBytes(count: Int): ByteArray {
         need(count, "a byte sequence")
         return bytes.copyOfRange(position, position + count).also { position += count }
@@ -62,6 +70,9 @@ internal class ByteReader(
     fun readS32(): Int = readSignedLeb(Int.SIZE_BITS).toInt()
 
     fun readS64(): Long = readSignedLeb(Long.SIZE_BITS)
+
+    /** A block type's type index: a u32 stored as a signed number so it cannot collide with a value type byte. */
+    fun readS33(): Long = readSignedLeb(S33_BITS)
 
     /**
      * A u32 that counts items or bytes still to be read from this reader. Every item takes at
