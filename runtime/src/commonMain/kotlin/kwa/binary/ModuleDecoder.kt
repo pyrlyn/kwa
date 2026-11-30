@@ -60,13 +60,20 @@ private class ModuleDecoder(
             val section = input.slice(input.readCount("a section"))
             if (id != SectionId.Custom) {
                 if (id.ordinal <= last.ordinal) {
-                    input.fail(DecodeError.SectionOutOfOrder, "section $id is repeated or follows section $last", idOffset)
+                    input.fail(
+                        DecodeError.SectionOutOfOrder,
+                        "section $id is repeated or follows section $last",
+                        idOffset,
+                    )
                 }
                 last = id
             }
             readSection(id, section)
             if (!section.isAtEnd) {
-                section.fail(DecodeError.SectionSizeMismatch, "section $id has ${section.remaining} bytes after its content")
+                section.fail(
+                    DecodeError.SectionSizeMismatch,
+                    "section $id has ${section.remaining} bytes after its content",
+                )
             }
         }
         checkCounts()
@@ -94,7 +101,9 @@ private class ModuleDecoder(
         }
         val versionOffset = input.offset
         val version = input.readFixedU32()
-        if (version != VERSION) input.fail(DecodeError.UnsupportedVersion, "unknown binary version $version", versionOffset)
+        if (version != VERSION) {
+            input.fail(DecodeError.UnsupportedVersion, "unknown binary version $version", versionOffset)
+        }
     }
 
     private fun readSection(
@@ -102,14 +111,17 @@ private class ModuleDecoder(
         section: ByteReader,
     ) {
         when (id) {
-            SectionId.Custom -> customSections += CustomSection(section.readName(), section.readBytes(section.remaining))
+            SectionId.Custom ->
+                customSections += CustomSection(section.readName(), section.readBytes(section.remaining))
             SectionId.Type -> types = section.readVector("types") { readFunctionType() }
             SectionId.Import -> imports = section.readVector("imports") { readImport() }
             SectionId.Function -> functions = section.readVector("functions") { readU32() }
             SectionId.Table -> tables = section.readVector("tables") { readTableType() }
             SectionId.Memory -> memories = section.readVector("memories") { MemoryType(readLimits()) }
-            SectionId.Global -> globals = section.readVector("globals") { Global(readGlobalType(), readConstExpression()) }
-            SectionId.Export -> exports = section.readVector("exports") { Export(readName(), readExternalKind(), readU32()) }
+            SectionId.Global ->
+                globals = section.readVector("globals") { Global(readGlobalType(), readConstExpression()) }
+            SectionId.Export ->
+                exports = section.readVector("exports") { Export(readName(), readExternalKind(), readU32()) }
             SectionId.Start -> start = section.readU32()
             SectionId.Element -> elements = section.readVector("element segments") { readElementSegment() }
             SectionId.DataCount -> dataCount = section.readU32()
@@ -171,7 +183,8 @@ private fun ByteReader.readFunctionType(): FunctionType {
     val at = offset
     val form = readByte()
     if (form != TYPE_FORM_FUNCTION) fail(DecodeError.InvalidTypeForm, "malformed type form ${hex(form)}", at)
-    return FunctionType(readVector("parameter types") { readValueType() }, readVector("result types") { readValueType() })
+    val parameters = readVector("parameter types") { readValueType() }
+    return FunctionType(parameters, readVector("result types") { readValueType() })
 }
 
 private fun ByteReader.readLimits(): Limits {
@@ -258,7 +271,9 @@ private fun ByteReader.readElementKind(): ValueType {
 private fun ByteReader.readElementSegment(): ElementSegment {
     val at = offset
     val flags = readU32()
-    if (flags > ELEMENT_FLAGS_MAX.toUInt()) fail(DecodeError.InvalidSegmentFlags, "malformed element segment flags $flags", at)
+    if (flags > ELEMENT_FLAGS_MAX.toUInt()) {
+        fail(DecodeError.InvalidSegmentFlags, "malformed element segment flags $flags", at)
+    }
     val bits = flags.toInt()
     val notActive = bits and ELEMENT_FLAG_NOT_ACTIVE != 0
     val secondBit = bits and ELEMENT_FLAG_EXPLICIT_TABLE_OR_DECLARATIVE != 0

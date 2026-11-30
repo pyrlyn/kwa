@@ -35,7 +35,9 @@ internal class ByteReader(
         count: Int,
         what: String,
     ) {
-        if (count > remaining) fail(DecodeError.UnexpectedEnd, "unexpected end: $what needs $count bytes, $remaining left", limit)
+        if (count > remaining) {
+            fail(DecodeError.UnexpectedEnd, "unexpected end: $what needs $count bytes, $remaining left", limit)
+        }
     }
 
     /** The next byte as an unsigned value. */

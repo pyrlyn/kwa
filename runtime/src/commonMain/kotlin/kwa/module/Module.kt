@@ -142,14 +142,17 @@ public class Module(
     public val data: List<DataSegment>,
     public val customSections: List<CustomSection>,
 ) {
-    private val importedFunctions by lazy { imports.mapNotNull { (it.descriptor as? ImportDescriptor.Function)?.typeIndex } }
+    private val importedFunctions by lazy {
+        imports.mapNotNull { (it.descriptor as? ImportDescriptor.Function)?.typeIndex }
+    }
     private val importedTables by lazy { imports.mapNotNull { (it.descriptor as? ImportDescriptor.Table)?.type } }
     private val importedMemories by lazy { imports.mapNotNull { (it.descriptor as? ImportDescriptor.Memory)?.type } }
     private val importedGlobals by lazy { imports.mapNotNull { (it.descriptor as? ImportDescriptor.Global)?.type } }
     private val definedGlobals by lazy { globals.map { it.type } }
 
     /** The type of the function at [index] in the function index space, or null if there is none. */
-    public fun functionType(index: UInt): FunctionType? = lookup(index, importedFunctions, functions)?.let { types.at(it) }
+    public fun functionType(index: UInt): FunctionType? =
+        lookup(index, importedFunctions, functions)?.let { types.at(it) }
 
     public fun tableType(index: UInt): TableType? = lookup(index, importedTables, tables)
 

@@ -25,7 +25,9 @@ class ByteReaderTest {
 
     @Test
     fun u32RejectsSixBytes() {
-        assertDecodeError(DecodeError.IntegerTooLong, offset = 0) { reader(0x80, 0x80, 0x80, 0x80, 0x80, 0x00).readU32() }
+        assertDecodeError(DecodeError.IntegerTooLong, offset = 0) {
+            reader(0x80, 0x80, 0x80, 0x80, 0x80, 0x00).readU32()
+        }
     }
 
     @Test
@@ -109,7 +111,9 @@ class ByteReaderTest {
                 Wasm.bytes(0xFF),
             )
         for (sequence in malformed) {
-            assertDecodeError(DecodeError.InvalidUtf8, offset = 1) { ByteReader(Wasm.u32(sequence.size) + sequence).readName() }
+            assertDecodeError(DecodeError.InvalidUtf8, offset = 1) {
+                ByteReader(Wasm.u32(sequence.size) + sequence).readName()
+            }
         }
     }
 

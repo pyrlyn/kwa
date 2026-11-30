@@ -3,6 +3,13 @@ package kwa.binary
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+// Declared again rather than shared with the decoder: a wrong constant there must fail the tests.
+private const val LEB_PAYLOAD_BITS = 7
+private const val LEB_PAYLOAD_MASK = 0x7Fu
+private const val LEB_CONTINUATION_BIT = 0x80
+private const val HEX_RADIX = 16
+private const val HEX_DIGITS_PER_BYTE = 2
+
 /**
  * Test-side encoder. Tests build modules byte by byte so each one states exactly what it feeds
  * the decoder, including encodings no real toolchain would emit.
@@ -29,16 +36,21 @@ internal object Wasm {
 
     fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 
-    fun hex(text: String): ByteArray = text.filterNot { it.isWhitespace() }.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    fun hex(text: String): ByteArray =
+        text
+            .filterNot { it.isWhitespace() }
+            .chunked(HEX_DIGITS_PER_BYTE)
+            .map { it.toInt(HEX_RADIX).toByte() }
+            .toByteArray()
 
     /** Minimal unsigned LEB128. */
     fun u32(value: Int): ByteArray {
         val out = mutableListOf<Byte>()
         var rest = value.toUInt()
         do {
-            val payload = (rest and 0x7Fu).toInt()
-            rest = rest shr 7
-            out += (if (rest != 0u) payload or 0x80 else payload).toByte()
+            val payload = (rest and LEB_PAYLOAD_MASK).toInt()
+            rest = rest shr LEB_PAYLOAD_BITS
+            out += (if (rest != 0u) payload or LEB_CONTINUATION_BIT else payload).toByte()
         } while (rest != 0u)
         return out.toByteArray()
     }

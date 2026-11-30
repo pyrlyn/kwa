@@ -5,6 +5,7 @@ import kwa.binary.decodeModule
 import kwa.module.Export
 import kwa.module.ExternalKind
 import kwa.module.FunctionType
+import kwa.module.GlobalType
 import kwa.module.Limits
 import kwa.module.Module
 
@@ -92,10 +93,10 @@ internal fun describeExport(
     val detail =
         when (export.kind) {
             ExternalKind.Function -> module.functionType(export.index)?.let(::describeFunctionType)
-            ExternalKind.Table -> module.tableType(export.index)?.let { " ${it.elementType.text}${describeLimits(it.limits)}" }
+            ExternalKind.Table ->
+                module.tableType(export.index)?.let { " ${it.elementType.text}${describeLimits(it.limits)}" }
             ExternalKind.Memory -> module.memoryType(export.index)?.let { describeLimits(it.limits) }
-            ExternalKind.Global ->
-                module.globalType(export.index)?.let { if (it.mutable) " (mut ${it.valueType.text})" else " ${it.valueType.text}" }
+            ExternalKind.Global -> module.globalType(export.index)?.let(::describeGlobalType)
         }
     // The module is decoded but not validated, so an export may name something that does not exist.
     return "${export.kind.text} ${quote(export.name)}${detail ?: " <unresolved index ${export.index}>"}"
@@ -106,6 +107,9 @@ private fun describeFunctionType(type: FunctionType): String =
         if (type.parameters.isNotEmpty()) append(type.parameters.joinToString(" ", " (param ", ")") { it.text })
         if (type.results.isNotEmpty()) append(type.results.joinToString(" ", " (result ", ")") { it.text })
     }
+
+private fun describeGlobalType(type: GlobalType): String =
+    if (type.mutable) " (mut ${type.valueType.text})" else " ${type.valueType.text}"
 
 private fun describeLimits(limits: Limits): String = " min=${limits.min}" + (limits.max?.let { " max=$it" } ?: "")
 

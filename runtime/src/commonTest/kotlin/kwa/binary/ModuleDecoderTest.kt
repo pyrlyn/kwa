@@ -45,7 +45,9 @@ class ModuleDecoderTest {
     fun headerIsChecked() {
         assertDecodeError(DecodeError.UnexpectedEnd) { decodeModule(ByteArray(0)) }
         assertDecodeError(DecodeError.UnexpectedEnd) { decodeModule(Wasm.bytes(0x00, 0x61, 0x73)) }
-        assertDecodeError(DecodeError.BadMagic, offset = 0) { decodeModule(Wasm.bytes(0x00, 0x61, 0x73, 0x6E, 0x01, 0x00, 0x00, 0x00)) }
+        assertDecodeError(DecodeError.BadMagic, offset = 0) {
+            decodeModule(Wasm.bytes(0x00, 0x61, 0x73, 0x6E, 0x01, 0x00, 0x00, 0x00))
+        }
         assertDecodeError(DecodeError.UnexpectedEnd) { decodeModule(Wasm.bytes(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00)) }
         assertDecodeError(DecodeError.UnsupportedVersion, offset = 4) {
             decodeModule(Wasm.bytes(0x00, 0x61, 0x73, 0x6D, 0x02, 0x00, 0x00, 0x00))
@@ -239,7 +241,8 @@ class ModuleDecoderTest {
                             Wasm.bytes(0x7F, 0x01, 0x41, 0x7F, 0x0B), // (mut i32) i32.const -1
                             Wasm.bytes(0x7E, 0x00, 0x42, 0x2A, 0x0B), // i64 i64.const 42
                             Wasm.bytes(0x7D, 0x00, 0x43, 0x00, 0x00, 0xC0, 0x3F, 0x0B), // f32.const 1.5
-                            Wasm.bytes(0x7C, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x0B), // f64.const -2
+                            // f64.const -2
+                            Wasm.bytes(0x7C, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x0B),
                             Wasm.bytes(0x7F, 0x00, 0x23, 0x03, 0x0B), // global.get 3
                             Wasm.bytes(0x70, 0x00, 0xD0, 0x70, 0x0B), // ref.null func
                             Wasm.bytes(0x70, 0x00, 0xD2, 0x09, 0x0B), // ref.func 9
@@ -272,7 +275,8 @@ class ModuleDecoderTest {
     fun globalSectionRejectsOtherInstructionsAndMissingEnd() {
         // i32.add is not a constant instruction in this version of the format.
         assertDecodeError(DecodeError.UnsupportedConstInstruction) {
-            decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(Wasm.bytes(0x7F, 0x00, 0x41, 0x01, 0x6A, 0x0B)))))
+            val global = Wasm.bytes(0x7F, 0x00, 0x41, 0x01, 0x6A, 0x0B)
+            decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(global))))
         }
         assertDecodeError(DecodeError.UnexpectedEnd) {
             decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(Wasm.bytes(0x7F, 0x00, 0x41, 0x01)))))
@@ -444,10 +448,14 @@ class ModuleDecoderTest {
 
     @Test
     fun customSectionNeedsAName() {
-        assertDecodeError(DecodeError.UnexpectedEnd) { decodeModule(Wasm.module(Wasm.section(Wasm.CUSTOM, ByteArray(0)))) }
+        assertDecodeError(DecodeError.UnexpectedEnd) {
+            decodeModule(Wasm.module(Wasm.section(Wasm.CUSTOM, ByteArray(0))))
+        }
         // The name claims five bytes but the section holds two.
         assertDecodeError(DecodeError.UnexpectedEnd) {
-            decodeModule(Wasm.module(Wasm.section(Wasm.CUSTOM, Wasm.bytes(0x05, 0x61, 0x62)) + Wasm.bytes(0x00, 0x00, 0x00)))
+            decodeModule(
+                Wasm.module(Wasm.section(Wasm.CUSTOM, Wasm.bytes(0x05, 0x61, 0x62)) + Wasm.bytes(0x00, 0x00, 0x00)),
+            )
         }
     }
 

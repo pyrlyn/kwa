@@ -11,7 +11,8 @@ private class FakeIo(
     val out = mutableListOf<String>()
     val err = mutableListOf<String>()
 
-    override fun readFile(path: String): ByteArray = files[path] ?: throw FileReadException("cannot open $path: no such file")
+    override fun readFile(path: String): ByteArray =
+        files[path] ?: throw FileReadException("cannot open $path: no such file")
 
     override fun out(line: String) {
         out += line
@@ -80,7 +81,8 @@ class CliTest {
 
     @Test
     fun wrongUsageGoesToStandardError() {
-        val wrong = listOf(emptyList(), listOf("inspect"), listOf("inspect", "a.wasm", "b.wasm"), listOf("run", "a.wasm"))
+        val wrong =
+            listOf(emptyList(), listOf("inspect"), listOf("inspect", "a.wasm", "b.wasm"), listOf("run", "a.wasm"))
         for (args in wrong) {
             val io = FakeIo(mapOf("a.wasm" to ADD_MODULE))
             assertEquals(EXIT_USAGE, runCli(args, io), "args: $args")
