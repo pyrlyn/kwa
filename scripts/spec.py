@@ -20,6 +20,7 @@ import argparse
 import collections
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,8 @@ def main():
         sys.exit(f"{kwa}: no such executable")
     if not SPEC_TESTS.is_dir():
         sys.exit(f"{SPEC_TESTS} is missing; run: git submodule update --init")
+    if shutil.which(args.wasm_tools) is None:
+        sys.exit(f"{args.wasm_tools}: not found; install wasm-tools or name it with --wasm-tools")
 
     skips = Skips(SKIP_FILE)
     names = args.scripts or sorted(str(path.relative_to(SPEC_TESTS)) for path in SPEC_TESTS.rglob("*.wast"))
