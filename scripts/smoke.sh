@@ -77,6 +77,19 @@ run truncated "$EXIT_FAILURE" inspect "$work/truncated.wasm"
 expect_in truncated err "malformed module: unexpected end"
 expect_empty truncated out
 
+run validate "$EXIT_OK" validate "$root/testdata/exports.wasm"
+expect_in validate out "testdata/exports.wasm: valid"
+expect_empty validate err
+
+run validate-invalid "$EXIT_FAILURE" validate "$root/testdata/invalid.wasm"
+expect_in validate-invalid err "invalid module: function 0"
+expect_empty validate-invalid out
+
+# One bad file fails the run and the good ones are still reported.
+run validate-mixed "$EXIT_FAILURE" validate "$root/testdata/exports.wat" "$root/testdata/exports.wasm"
+expect_in validate-mixed err "malformed module: magic header not detected"
+expect_in validate-mixed out "testdata/exports.wasm: valid"
+
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2
     exit "$EXIT_FAILURE"

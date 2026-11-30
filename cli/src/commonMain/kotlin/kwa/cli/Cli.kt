@@ -8,12 +8,15 @@ import kwa.module.FunctionType
 import kwa.module.GlobalType
 import kwa.module.Limits
 import kwa.module.Module
+import kwa.validation.ModuleValidationException
+import kwa.validation.validateModule
 
 internal const val EXIT_OK = 0
 internal const val EXIT_FAILURE = 1
 internal const val EXIT_USAGE = 2
 
 private const val COMMAND_INSPECT = "inspect"
+private const val COMMAND_VALIDATE = "validate"
 private val HELP_FLAGS = setOf("-h", "--help", "help")
 
 private const val HEX_RADIX = 16
@@ -23,11 +26,12 @@ internal val USAGE =
     usage: kwa <command>
 
     Commands:
-      inspect <file.wasm>   Decode a module and print its exports, one per line.
-      help                  Print this text.
+      inspect <file.wasm>       Decode a module and print its exports, one per line.
+      validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
+      help                      Print this text.
 
-    Exit status: 0 on success, 1 if the file cannot be read or is not a well-formed
-    module, 2 on a usage error.
+    Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
+    or (validate) is not a valid one, 2 on a usage error.
     """.trimIndent()
 
 internal class FileReadException(
@@ -56,6 +60,7 @@ internal fun runCli(
             EXIT_OK
         }
         command == COMMAND_INSPECT && operands.size == 1 -> inspect(operands.single(), io)
+        command == COMMAND_VALIDATE && operands.isNotEmpty() -> validate(operands, io)
         else -> {
             io.err(USAGE)
             EXIT_USAGE
@@ -63,26 +68,50 @@ internal fun runCli(
     }
 }
 
+/** Reads and decodes the module at [path]. A failure is reported on standard error and gives null. */
+private fun load(
+    path: String,
+    io: CliIo,
+): Module? =
+    try {
+        decodeModule(io.readFile(path))
+    } catch (failure: FileReadException) {
+        io.err("kwa: ${failure.message}")
+        null
+    } catch (failure: ModuleDecodeException) {
+        io.err("kwa: $path: malformed module: ${failure.message}")
+        null
+    }
+
 private fun inspect(
     path: String,
     io: CliIo,
 ): Int {
-    val bytes =
-        try {
-            io.readFile(path)
-        } catch (failure: FileReadException) {
-            io.err("kwa: ${failure.message}")
-            return EXIT_FAILURE
-        }
-    val module =
-        try {
-            decodeModule(bytes)
-        } catch (failure: ModuleDecodeException) {
-            io.err("kwa: $path: malformed module: ${failure.message}")
-            return EXIT_FAILURE
-        }
+    val module = load(path, io) ?: return EXIT_FAILURE
     module.exports.forEach { io.out(describeExport(module, it)) }
     return EXIT_OK
+}
+
+/** Every file is checked, so that one run reports all of them; any failure makes the run fail. */
+private fun validate(
+    paths: List<String>,
+    io: CliIo,
+): Int {
+    var status = EXIT_OK
+    for (path in paths) {
+        val module = load(path, io)
+        val valid =
+            module != null &&
+                try {
+                    validateModule(module)
+                    true
+                } catch (failure: ModuleValidationException) {
+                    io.err("kwa: $path: invalid module: ${failure.message}")
+                    false
+                }
+        if (valid) io.out("$path: valid") else status = EXIT_FAILURE
+    }
+    return status
 }
 
 /** One export in a form close to the text format, e.g. `func "add" (param i32 i32) (result i32)`. */
