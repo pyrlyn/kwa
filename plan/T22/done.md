@@ -1,6 +1,6 @@
 # T22. Done
 
-Pull request: see the branch `t22-runtime-research`.
+Pull request: https://github.com/pyrlyn/kwa/pull/6
 
 ## What was done
 
