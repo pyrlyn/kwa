@@ -59,6 +59,7 @@ import kwa.module.LocalGroup
 import kwa.module.NumericOp
 import kwa.module.StoreOp
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val DEEP_NESTING = 100_000
@@ -297,6 +298,16 @@ class FunctionValidatorTest {
             ),
         )
         assertInvalid(ValidationError.TypeMismatch, function(Block(EMPTY), I64Const(0), BrTable(emptyList(), 0u), End))
+        // Only the index is on the stack, and each target wants an i32 besides it.
+        val missingOperand =
+            assertInvalid(
+                ValidationError.TypeMismatch,
+                function(Block(I32_RESULT), i32(0), BrTable(listOf(0u), 0u), End, results = results1),
+            )
+        assertEquals(
+            "function 0, instruction 2: type mismatch: expected i32, but the operand is missing",
+            missingOperand.message,
+        )
         // Unreachable operands satisfy targets of different types, but not of different arity.
         assertValid(
             function(
