@@ -18,6 +18,6 @@ requests, each opened after the previous one is merged:
 - [T01.1](../T01.1/task.md) — project layout, build, CI, binary decoder for the module
   structure, `inspect` CLI (the README's Phase 0 exit criteria).
 - [T01.2](../T01.2/task.md) — instruction decoding and validation against the official type system.
-- T01.3 — internal IR, module and instance model, first interpreter loop.
+- [T01.3](../T01.3/task.md) — internal IR, module and instance model, first interpreter loop.
 
 Check: all subtask folders hold a `done.md`, and `./gradlew check` passes on `main`.

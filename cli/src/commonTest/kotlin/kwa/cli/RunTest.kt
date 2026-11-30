@@ -1,0 +1,149 @@
+package kwa.cli
+
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private class RecordingIo(
+    private val files: Map<String, ByteArray> = emptyMap(),
+) : CliIo {
+    val out = mutableListOf<String>()
+    val err = mutableListOf<String>()
+
+    override fun readFile(path: String): ByteArray =
+        files[path] ?: throw FileReadException("cannot open $path: no such file")
+
+    override fun out(line: String) {
+        out += line
+    }
+
+    override fun err(line: String) {
+        err += line
+    }
+}
+
+private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
+
+private val HEADER = bytes(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00)
+
+/** `(func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add)`. */
+private val ADD_MODULE =
+    HEADER +
+        bytes(0x01, 0x07, 0x01, 0x60, 0x02, 0x7F, 0x7F, 0x01, 0x7F) + // type
+        bytes(0x03, 0x02, 0x01, 0x00) + // function
+        bytes(0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00) + // export "add"
+        bytes(0x0A, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6A, 0x0B) // code
+
+/** `(func (export "trap") unreachable)`. */
+private val TRAP_MODULE =
+    HEADER +
+        bytes(0x01, 0x04, 0x01, 0x60, 0x00, 0x00) + // type
+        bytes(0x03, 0x02, 0x01, 0x00) + // function
+        bytes(0x07, 0x08, 0x01, 0x04, 0x74, 0x72, 0x61, 0x70, 0x00, 0x00) + // export "trap"
+        bytes(0x0A, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0B) // code
+
+private const val BYTE_MASK = 0xFF
+private const val HEX_RADIX = 16
+private const val HEX_DIGITS_PER_BYTE = 2
+
+/** Script fields are hex-encoded UTF-8. */
+private fun hex(text: String): String =
+    text.encodeToByteArray().joinToString("") {
+        (it.toInt() and BYTE_MASK).toString(HEX_RADIX).padStart(HEX_DIGITS_PER_BYTE, '0')
+    }
+
+class RunTest {
+    @Test
+    fun runPrintsTheResults() {
+        val io = RecordingIo(mapOf("add.wasm" to ADD_MODULE))
+        assertEquals(EXIT_OK, runCli(listOf("run", "add.wasm", "add", "2", "-5"), io))
+        assertEquals(listOf("-3"), io.out)
+        assertTrue(io.err.isEmpty())
+    }
+
+    @Test
+    fun runAcceptsUnsignedIntegers() {
+        val io = RecordingIo(mapOf("add.wasm" to ADD_MODULE))
+        assertEquals(EXIT_OK, runCli(listOf("run", "add.wasm", "add", "4294967295", "1"), io))
+        assertEquals(listOf("0"), io.out)
+    }
+
+    @Test
+    fun runReportsTraps() {
+        val io = RecordingIo(mapOf("trap.wasm" to TRAP_MODULE))
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "trap.wasm", "trap"), io))
+        assertEquals(listOf("kwa: trap.wasm: trap: unreachable"), io.err)
+        assertTrue(io.out.isEmpty())
+    }
+
+    @Test
+    fun runRejectsBadArguments() {
+        val files = mapOf("add.wasm" to ADD_MODULE)
+        val missingExport = RecordingIo(files)
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "add.wasm", "sub"), missingExport))
+        assertEquals(listOf("kwa: add.wasm: no exported function \"sub\""), missingExport.err)
+
+        val count = RecordingIo(files)
+        assertEquals(EXIT_USAGE, runCli(listOf("run", "add.wasm", "add", "1"), count))
+        assertContains(count.err.single(), "takes 2 argument(s), got 1")
+
+        val notANumber = RecordingIo(files)
+        assertEquals(EXIT_USAGE, runCli(listOf("run", "add.wasm", "add", "1", "x"), notANumber))
+        assertEquals(listOf("kwa: argument 2: \"x\" is not a i32"), notANumber.err)
+    }
+
+    @Test
+    fun scriptRunsCommandsAndReportsEachLine() {
+        val script =
+            listOf(
+                "module 1 ${hex("\$A")} ${hex("add.wasm")}",
+                "assert_return 2 invoke - ${hex("add")} i32:1 i32:4294967295 = i32:0",
+                "assert_return 3 invoke - ${hex("add")} i32:1 i32:1 = i32:3",
+                "module 4 ${hex("\$T")} ${hex("trap.wasm")}",
+                "assert_trap 5 invoke ${hex("\$T")} ${hex("trap")} = ${hex("unreachable")}",
+                "register 6 ${hex("M")} -",
+                "assert_unlinkable 7 ${hex("needs.wasm")} ${hex("unknown import")}",
+                // Signed bits, and an expected message with a detail the engine does not add.
+                "assert_return 8 invoke ${hex("\$A")} ${hex("add")} i32:-1 i32:1 = i32:0",
+                "assert_trap 9 invoke ${hex("\$T")} ${hex("trap")} = ${hex("unreachable executed")}",
+                "assert_trap 10 invoke ${hex("\$T")} ${hex("trap")} = ${hex("integer overflow")}",
+            ).joinToString("\n")
+        // `(import "nowhere" "f" (func))`
+        val needs =
+            HEADER + bytes(0x01, 0x04, 0x01, 0x60, 0x00, 0x00) +
+                bytes(0x02, 0x0D, 0x01, 0x07) + "nowhere".encodeToByteArray() + bytes(0x01, 0x66, 0x00, 0x00)
+        val io =
+            RecordingIo(
+                mapOf(
+                    "s" to script.encodeToByteArray(),
+                    "add.wasm" to ADD_MODULE,
+                    "trap.wasm" to TRAP_MODULE,
+                    "needs.wasm" to needs,
+                ),
+            )
+        assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))
+        assertEquals(
+            listOf(
+                "1 ok",
+                "2 ok",
+                "3 fail expected i32:3, got i32:2",
+                "4 ok",
+                "5 ok",
+                "6 ok",
+                "7 ok",
+                "8 ok",
+                "9 ok",
+                "10 fail expected \"integer overflow\", got \"unreachable\"",
+            ),
+            io.out,
+        )
+    }
+
+    @Test
+    fun scriptReportsUnknownCommands() {
+        val io = RecordingIo(mapOf("s" to "bogus 1".encodeToByteArray()))
+        assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))
+        assertEquals(listOf("1 fail unknown command bogus"), io.out)
+    }
+}
