@@ -88,6 +88,15 @@ private fun ByteReader.readReservedZero() {
     if (byte != RESERVED_ZERO) fail(DecodeError.ZeroByteExpected, "zero byte expected, found ${hex(byte)}", at)
 }
 
+// The official tests call a larger exponent malformed rather than invalid: the alignment it stands for
+// is not a 32-bit number.
+private fun ByteReader.readAlignment(): UInt {
+    val at = offset
+    val exponent = readU32()
+    if (exponent >= UInt.SIZE_BITS.toUInt()) fail(DecodeError.InvalidAlignment, "malformed memop flags", at)
+    return exponent
+}
+
 // Arguments are read in the order they are written here, which is the order of the binary format.
 private fun ByteReader.readInstruction(
     opcode: Int,
@@ -120,8 +129,8 @@ private fun ByteReader.readInstruction(
         OP_PREFIX_VECTOR -> fail(DecodeError.InvalidOpcode, "vector instructions (0xfd) are not supported yet", at)
         else ->
             PLAIN[opcode]
-                ?: LOADS[opcode]?.let { Instruction.Load(it, align = readU32(), offset = readU32()) }
-                ?: STORES[opcode]?.let { Instruction.Store(it, align = readU32(), offset = readU32()) }
+                ?: LOADS[opcode]?.let { Instruction.Load(it, align = readAlignment(), offset = readU32()) }
+                ?: STORES[opcode]?.let { Instruction.Store(it, align = readAlignment(), offset = readU32()) }
                 ?: fail(DecodeError.InvalidOpcode, "illegal opcode ${hex(opcode)}", at)
     }
 

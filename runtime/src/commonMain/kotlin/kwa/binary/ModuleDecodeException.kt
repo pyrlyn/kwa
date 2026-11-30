@@ -47,6 +47,9 @@ public enum class DecodeError {
     /** A byte the format reserves is not zero. */
     ZeroByteExpected,
 
+    /** A load or store whose alignment, a power of two stored as its exponent, does not fit in 32 bits. */
+    InvalidAlignment,
+
     /** An `else` outside an `if`, or a second `else` in one. */
     MisplacedElse,
 

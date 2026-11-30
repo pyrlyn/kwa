@@ -242,6 +242,19 @@ class InstructionDecoderTest {
     }
 
     @Test
+    fun alignmentExponentMustBeBelowThirtyTwo() {
+        // 2^31 is the largest alignment a 32-bit address space can express; whether it suits the
+        // access is the validator's question.
+        assertEquals(
+            listOf<Instruction>(Instruction.Load(LoadOp.I32Load, align = 31u, offset = 0u)),
+            decode(0x28, 0x1F, 0x00),
+        )
+        assertMalformed(DecodeError.InvalidAlignment, 0x28, 0x20, 0x00, END, offset = 1)
+        assertMalformed(DecodeError.InvalidAlignment, 0x36, 0x20, 0x00, END, offset = 1)
+        assertMalformed(DecodeError.InvalidAlignment, 0x3E, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00, END, offset = 1)
+    }
+
+    @Test
     fun reservedBytesMustBeZero() {
         assertMalformed(DecodeError.ZeroByteExpected, 0x3F, 0x01, END, offset = 1)
         assertMalformed(DecodeError.ZeroByteExpected, 0x40, 0x01, END)
