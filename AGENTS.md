@@ -1,0 +1,55 @@
+# Agent notes
+
+Start with [`README.md`](README.md). It is the source of truth for the architecture, the phased
+roadmap, the implementation task list and the open questions. When an instruction elsewhere
+disagrees with it, the README wins; when the README itself looks wrong, ask the creator.
+
+If an `AGENTS.md` or `CLAUDE.md` exists higher in the tree, follow it too. On conflict, ask the
+creator.
+
+## Tasks
+
+- Task ids are the ones in the README's implementation task list (`T01` … `T21`). A task that is
+  not in the README takes the next free id.
+- [`roadmap.md`](roadmap.md) lists approved tasks that nobody has started. A task moves from
+  there into `plan/<id>/task.md` when an agent claims it; `plan/<id>/done.md` closes it. See
+  [`plan/README.md`](plan/README.md).
+- [`ideas.md`](ideas.md) holds ideas the creator has not approved. Nothing moves out of it
+  without the creator.
+- Before claiming a task, check that no other agent holds it, and write a short execution plan
+  into its `task.md`.
+
+## Workflow
+
+- One task, one branch, one pull request into `main`. No stacked pull requests.
+- Write the test (or a minimal failing example) first, then the implementation. Every task has
+  tests.
+- Before opening a pull request, build and run every test locally. Put the commands and their
+  output in the pull request description.
+- Commit and push often.
+- Do not merge. The creator merges, by squash, on an explicit command. Never push to `main`
+  directly, never use `--admin`, never force-push.
+- If the same error survives ten attempts, stop and describe what was tried.
+- After each pull request, report to the creator in Russian: what was done, the link, what is
+  next, and any blockers.
+
+## Standards
+
+- Code is Kotlin. Follow the style of the neighbouring files.
+- No magic numbers: named `const` or `enum` values only. The exceptions are `0`, `1`, `-1` and
+  one-off assertions in tests.
+- A new dependency or library needs the creator's explicit approval. Ask before adding it.
+- Documentation, comments, commit messages and pull request text are in English.
+- Every pull request updates the docs: how the change works, how to turn it on or off, how to
+  test it, and its limits.
+- A bug found along the way is fixed at once and covered by a test.
+- Do not rewrite working code without tests that pin its current behaviour.
+- Upstream spec, WASI and Kotlin tests are never modified to make them pass. Known gaps go in a
+  skip list.
+- An architectural decision is recorded in `docs/decisions/NNNN-<topic>.md` (context, options,
+  decision, consequences) in the same pull request.
+
+## Boundaries
+
+- Install nothing on the creator's machine and delete nothing without explicit permission.
+- Do not touch other repositories without a task of their own.
