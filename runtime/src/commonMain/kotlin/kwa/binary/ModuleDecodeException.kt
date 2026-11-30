@@ -28,15 +28,30 @@ public enum class DecodeError {
     InvalidExternalKind,
     InvalidElementKind,
     InvalidSegmentFlags,
-
-    /** A constant expression uses an instruction this decoder does not accept there. */
-    UnsupportedConstInstruction,
     FunctionCodeCountMismatch,
     DataCountMismatch,
     TooManyLocals,
 
-    /** A function body does not finish with `end`. */
+    /** A function body or a constant expression ends before the `end` that closes it. */
     MissingEnd,
+
+    /** A function body has bytes left after the `end` that closes it. */
+    FunctionSizeMismatch,
+
+    /** An opcode this decoder does not know, including those of features it does not support yet. */
+    InvalidOpcode,
+
+    /** A block type that is neither empty, nor a value type, nor a type index. */
+    InvalidBlockType,
+
+    /** A byte the format reserves is not zero. */
+    ZeroByteExpected,
+
+    /** An `else` outside an `if`, or a second `else` in one. */
+    MisplacedElse,
+
+    /** A function body names a data segment, but the module has no data count section. */
+    DataCountRequired,
 }
 
 /** A binary that is not a well-formed module. [offset] is the byte position of the offending item. */

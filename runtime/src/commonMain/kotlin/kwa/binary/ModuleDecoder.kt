@@ -1,7 +1,6 @@
 package kwa.binary
 
 import kwa.module.ConstExpression
-import kwa.module.ConstInstruction
 import kwa.module.CustomSection
 import kwa.module.DataMode
 import kwa.module.DataSegment
@@ -15,6 +14,7 @@ import kwa.module.Global
 import kwa.module.GlobalType
 import kwa.module.Import
 import kwa.module.ImportDescriptor
+import kwa.module.Instruction
 import kwa.module.Limits
 import kwa.module.LocalGroup
 import kwa.module.MemoryType
@@ -25,8 +25,8 @@ import kwa.module.ValueType
 /**
  * Decodes a module in the WebAssembly binary format.
  *
- * The result reflects the shape of the binary only: indices are not resolved and function bodies
- * are kept as bytes. [bytes] is untrusted input; any malformed binary ends in a
+ * The result reflects the shape of the binary only: indices are not resolved and nothing is type
+ * checked; that is the job of validation. [bytes] is untrusted input; any malformed binary ends in a
  * [ModuleDecodeException], never in another exception or an allocation sized by the input's claims.
  */
 public fun decodeModule(bytes: ByteArray): Module = ModuleDecoder(ByteReader(bytes)).decode()
@@ -125,7 +125,11 @@ private class ModuleDecoder(
             SectionId.Start -> start = section.readU32()
             SectionId.Element -> elements = section.readVector("element segments") { readElementSegment() }
             SectionId.DataCount -> dataCount = section.readU32()
-            SectionId.Code -> code = section.readVector("function bodies") { readFunctionBody() }
+            SectionId.Code -> {
+                // The data count section precedes the code section, so its presence is settled by now.
+                val dataCountKnown = dataCount != null
+                code = section.readVector("function bodies") { readFunctionBody(dataCountKnown) }
+            }
             SectionId.Data -> data = section.readVector("data segments") { readDataSegment() }
         }
     }
@@ -148,7 +152,7 @@ private class ModuleDecoder(
     }
 }
 
-private inline fun <T> ByteReader.readVector(
+internal inline fun <T> ByteReader.readVector(
     what: String,
     item: ByteReader.() -> T,
 ): List<T> {
@@ -156,9 +160,8 @@ private inline fun <T> ByteReader.readVector(
     return List(count) { item() }
 }
 
-private fun ByteReader.readValueType(): ValueType {
-    val at = offset
-    return when (val code = readByte()) {
+internal fun valueTypeOf(code: Int): ValueType? =
+    when (code) {
         TYPE_I32 -> ValueType.I32
         TYPE_I64 -> ValueType.I64
         TYPE_F32 -> ValueType.F32
@@ -166,17 +169,23 @@ private fun ByteReader.readValueType(): ValueType {
         TYPE_V128 -> ValueType.V128
         TYPE_FUNCREF -> ValueType.FuncRef
         TYPE_EXTERNREF -> ValueType.ExternRef
-        else -> fail(DecodeError.InvalidValueType, "malformed value type ${hex(code)}", at)
+        else -> null
     }
+
+internal fun ByteReader.readValueType(): ValueType {
+    val at = offset
+    val code = readByte()
+    return valueTypeOf(code) ?: fail(DecodeError.InvalidValueType, "malformed value type ${hex(code)}", at)
 }
 
-private fun ByteReader.readReferenceType(): ValueType {
+internal fun ByteReader.readReferenceType(): ValueType {
     val at = offset
-    return when (val code = readByte()) {
-        TYPE_FUNCREF -> ValueType.FuncRef
-        TYPE_EXTERNREF -> ValueType.ExternRef
-        else -> fail(DecodeError.InvalidReferenceType, "malformed reference type ${hex(code)}", at)
+    val code = readByte()
+    val type = valueTypeOf(code)
+    if (type == null || !type.isReference) {
+        fail(DecodeError.InvalidReferenceType, "malformed reference type ${hex(code)}", at)
     }
+    return type
 }
 
 private fun ByteReader.readFunctionType(): FunctionType {
@@ -233,33 +242,8 @@ private fun ByteReader.readImport(): Import {
     return Import(module, name, descriptor)
 }
 
-/**
- * Reads instructions up to `end`. Only the constant instructions of WebAssembly 2.0 are accepted;
- * anything else is reported as unsupported here, although the spec makes it a validation error.
- * This goes away when the full instruction decoder lands.
- */
-private fun ByteReader.readConstExpression(): ConstExpression {
-    val instructions = mutableListOf<ConstInstruction>()
-    while (true) {
-        val at = offset
-        when (val opcode = readByte()) {
-            OP_END -> return ConstExpression(instructions)
-            OP_I32_CONST -> instructions += ConstInstruction.I32Const(readS32())
-            OP_I64_CONST -> instructions += ConstInstruction.I64Const(readS64())
-            OP_F32_CONST -> instructions += ConstInstruction.F32Const(readF32Bits())
-            OP_F64_CONST -> instructions += ConstInstruction.F64Const(readF64Bits())
-            OP_GLOBAL_GET -> instructions += ConstInstruction.GlobalGet(readU32())
-            OP_REF_NULL -> instructions += ConstInstruction.RefNull(readReferenceType())
-            OP_REF_FUNC -> instructions += ConstInstruction.RefFunc(readU32())
-            else ->
-                fail(
-                    DecodeError.UnsupportedConstInstruction,
-                    "opcode ${hex(opcode)} is not accepted in a constant expression",
-                    at,
-                )
-        }
-    }
-}
+/** Any instruction decodes here; validation is what restricts a constant expression to constant ones. */
+private fun ByteReader.readConstExpression(): ConstExpression = ConstExpression(readExpression())
 
 private fun ByteReader.readElementKind(): ValueType {
     val at = offset
@@ -297,7 +281,7 @@ private fun ByteReader.readElementSegment(): ElementSegment {
         if (usesExpressions) {
             readVector("element expressions") { readConstExpression() }
         } else {
-            readVector("function indices") { ConstExpression(listOf(ConstInstruction.RefFunc(readU32()))) }
+            readVector("function indices") { ConstExpression(listOf(Instruction.RefFunc(readU32()))) }
         }
     return ElementSegment(type, mode, init)
 }
@@ -314,7 +298,7 @@ private fun ByteReader.readDataSegment(): DataSegment {
     return DataSegment(mode, readBytes(readCount("data segment size")))
 }
 
-private fun ByteReader.readFunctionBody(): FunctionBody {
+private fun ByteReader.readFunctionBody(dataCountKnown: Boolean): FunctionBody {
     val body = slice(readCount("function body size"))
     var total = 0UL
     val locals =
@@ -327,10 +311,9 @@ private fun ByteReader.readFunctionBody(): FunctionBody {
             }
             LocalGroup(count, readValueType())
         }
-    val codeOffset = body.offset
-    val code = body.readBytes(body.remaining)
-    if (code.lastOrNull()?.toInt() != OP_END) {
-        body.fail(DecodeError.MissingEnd, "function body does not finish with end", codeOffset)
+    val instructions = body.readExpression(dataCountKnown)
+    if (!body.isAtEnd) {
+        body.fail(DecodeError.FunctionSizeMismatch, "${body.remaining} bytes follow the end of a function body")
     }
-    return FunctionBody(locals, code)
+    return FunctionBody(locals, instructions)
 }

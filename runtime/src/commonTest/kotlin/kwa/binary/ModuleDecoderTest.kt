@@ -1,7 +1,6 @@
 package kwa.binary
 
 import kwa.module.ConstExpression
-import kwa.module.ConstInstruction
 import kwa.module.DataMode
 import kwa.module.ElementMode
 import kwa.module.Export
@@ -11,9 +10,11 @@ import kwa.module.Global
 import kwa.module.GlobalType
 import kwa.module.Import
 import kwa.module.ImportDescriptor
+import kwa.module.Instruction
 import kwa.module.Limits
 import kwa.module.LocalGroup
 import kwa.module.MemoryType
+import kwa.module.NumericOp
 import kwa.module.TableType
 import kwa.module.ValueType
 import kotlin.test.Test
@@ -23,9 +24,9 @@ import kotlin.test.assertTrue
 
 class ModuleDecoderTest {
     private val i32Const0 = Wasm.bytes(0x41, 0x00, 0x0B)
-    private val offset0 = ConstExpression(listOf(ConstInstruction.I32Const(0)))
+    private val offset0 = ConstExpression(listOf(Instruction.I32Const(0)))
 
-    private fun refFunc(index: UInt) = ConstExpression(listOf(ConstInstruction.RefFunc(index)))
+    private fun refFunc(index: UInt) = ConstExpression(listOf(Instruction.RefFunc(index)))
 
     // Header
 
@@ -153,9 +154,9 @@ class ModuleDecoderTest {
         assertEquals(listOf(0u, 7u), module.functions)
         assertEquals(2, module.code.size)
         assertEquals(listOf(LocalGroup(3u, ValueType.I32), LocalGroup(1u, ValueType.I64)), module.code[0].locals)
-        assertEquals(listOf(0x20, 0x00, 0x1A, 0x0B), module.code[0].code.map { it.toInt() })
+        assertEquals(listOf(Instruction.LocalGet(0u), Instruction.Drop), module.code[0].instructions)
         assertTrue(module.code[1].locals.isEmpty())
-        assertEquals(listOf(0x0B), module.code[1].code.map { it.toInt() })
+        assertTrue(module.code[1].instructions.isEmpty())
     }
 
     @Test
@@ -188,6 +189,19 @@ class ModuleDecoderTest {
         assertDecodeError(DecodeError.MissingEnd) { decodeModule(code(0x02, 0x00, 0x01)) }
         // Nothing after the locals.
         assertDecodeError(DecodeError.MissingEnd) { decodeModule(code(0x01, 0x00)) }
+        // The body goes on after the `end` that closes it.
+        assertDecodeError(DecodeError.FunctionSizeMismatch) { decodeModule(code(0x03, 0x00, 0x0B, 0x01)) }
+        assertDecodeError(DecodeError.FunctionSizeMismatch) { decodeModule(code(0x03, 0x00, 0x0B, 0x0B)) }
+        // An instruction's immediate runs past the body, though the section has more bytes.
+        assertDecodeError(DecodeError.UnexpectedEnd) {
+            decodeModule(
+                Wasm.module(
+                    Wasm.section(Wasm.FUNCTION, Wasm.bytes(0x02, 0x00, 0x00)),
+                    Wasm.section(Wasm.CODE, Wasm.vec(Wasm.bytes(0x02, 0x00, 0x41), Wasm.EMPTY_BODY)),
+                ),
+            )
+        }
+        assertDecodeError(DecodeError.InvalidOpcode) { decodeModule(code(0x03, 0x00, 0x06, 0x0B)) }
         // The body claims more bytes than the section holds.
         assertDecodeError(DecodeError.UnexpectedEnd) { decodeModule(code(0x05, 0x00, 0x0B)) }
         // 2^32 locals: two groups of 2^31.
@@ -253,37 +267,61 @@ class ModuleDecoderTest {
 
         fun global(
             type: ValueType,
-            instruction: ConstInstruction,
+            instruction: Instruction,
             mutable: Boolean = false,
         ) = Global(GlobalType(type, mutable), ConstExpression(listOf(instruction)))
 
         assertEquals(
             listOf(
-                global(ValueType.I32, ConstInstruction.I32Const(-1), mutable = true),
-                global(ValueType.I64, ConstInstruction.I64Const(42)),
-                global(ValueType.F32, ConstInstruction.F32Const(1.5f.toRawBits())),
-                global(ValueType.F64, ConstInstruction.F64Const((-2.0).toRawBits())),
-                global(ValueType.I32, ConstInstruction.GlobalGet(3u)),
-                global(ValueType.FuncRef, ConstInstruction.RefNull(ValueType.FuncRef)),
-                global(ValueType.FuncRef, ConstInstruction.RefFunc(9u)),
+                global(ValueType.I32, Instruction.I32Const(-1), mutable = true),
+                global(ValueType.I64, Instruction.I64Const(42)),
+                global(ValueType.F32, Instruction.F32Const(1.5f.toRawBits())),
+                global(ValueType.F64, Instruction.F64Const((-2.0).toRawBits())),
+                global(ValueType.I32, Instruction.GlobalGet(3u)),
+                global(ValueType.FuncRef, Instruction.RefNull(ValueType.FuncRef)),
+                global(ValueType.FuncRef, Instruction.RefFunc(9u)),
             ),
             module.globals,
         )
     }
 
     @Test
-    fun globalSectionRejectsOtherInstructionsAndMissingEnd() {
-        // i32.add is not a constant instruction in this version of the format.
-        assertDecodeError(DecodeError.UnsupportedConstInstruction) {
-            val global = Wasm.bytes(0x7F, 0x00, 0x41, 0x01, 0x6A, 0x0B)
-            decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(global))))
-        }
-        assertDecodeError(DecodeError.UnexpectedEnd) {
+    fun constantExpressionsDecodeLikeAnyOtherExpression() {
+        // i32.const 1, i32.add: not a constant expression, but that is for validation to say.
+        val global = Wasm.bytes(0x7F, 0x00, 0x41, 0x01, 0x6A, 0x0B)
+        val module = decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(global))))
+        assertEquals(
+            listOf(Instruction.I32Const(1), Instruction.Numeric(NumericOp.I32Add)),
+            module.globals.single().init.instructions,
+        )
+
+        assertDecodeError(DecodeError.MissingEnd) {
             decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(Wasm.bytes(0x7F, 0x00, 0x41, 0x01)))))
         }
         assertDecodeError(DecodeError.InvalidReferenceType) {
             decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(Wasm.bytes(0x70, 0x00, 0xD0, 0x7F, 0x0B)))))
         }
+        assertDecodeError(DecodeError.InvalidOpcode) {
+            decodeModule(Wasm.module(Wasm.section(Wasm.GLOBAL, Wasm.vec(Wasm.bytes(0x7F, 0x00, 0xFF, 0x0B)))))
+        }
+    }
+
+    @Test
+    fun dataSegmentInstructionsInABodyNeedTheDataCountSection() {
+        // No locals, data.drop 0, end.
+        val body = Wasm.bytes(0x05, 0x00, 0xFC, 0x09, 0x00, 0x0B)
+        val function = Wasm.section(Wasm.FUNCTION, Wasm.bytes(0x01, 0x00))
+        val code = Wasm.section(Wasm.CODE, Wasm.vec(body))
+
+        assertDecodeError(DecodeError.DataCountRequired) { decodeModule(Wasm.module(function, code)) }
+
+        val dataCount = Wasm.section(Wasm.DATA_COUNT, Wasm.bytes(0x00))
+        val module = decodeModule(Wasm.module(function, dataCount, code))
+        assertEquals(listOf<Instruction>(Instruction.DataDrop(0u)), module.code.single().instructions)
+
+        // The rule is about function bodies only: elsewhere validation rejects the instruction.
+        val global = Wasm.section(Wasm.GLOBAL, Wasm.vec(Wasm.bytes(0x7F, 0x00, 0xFC, 0x09, 0x00, 0x0B)))
+        assertEquals(1, decodeModule(Wasm.module(global)).globals.size)
     }
 
     @Test
@@ -366,7 +404,7 @@ class ModuleDecoderTest {
 
         assertEquals(ElementMode.Passive, elements[5].mode)
         assertEquals(ValueType.ExternRef, elements[5].type)
-        assertEquals(listOf(ConstExpression(listOf(ConstInstruction.RefNull(ValueType.ExternRef)))), elements[5].init)
+        assertEquals(listOf(ConstExpression(listOf(Instruction.RefNull(ValueType.ExternRef)))), elements[5].init)
 
         assertEquals(ElementMode.Active(7u, offset0), elements[6].mode)
         assertEquals(ValueType.FuncRef, elements[6].type)
@@ -556,6 +594,11 @@ class ModuleDecoderTest {
         )
         assertEquals(1, module.elements.size)
         assertEquals(3, module.code.size)
+        assertEquals(
+            listOf(Instruction.LocalGet(0u), Instruction.LocalGet(1u), Instruction.Numeric(NumericOp.I32Add)),
+            module.code[0].instructions,
+        )
+        assertEquals(listOf(Instruction.I32Const(7), Instruction.Call(0u)), module.code[2].instructions)
         assertEquals("kwa", module.data.single().bytes.decodeToString())
         assertEquals(listOf("name"), module.customSections.map { it.name })
 
