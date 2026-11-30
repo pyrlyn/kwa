@@ -4,6 +4,20 @@ KWA is a WebAssembly runtime written in Kotlin and compiled to native binaries w
 
 KWA is not Kotlin/Wasm. Kotlin/Wasm compiles Kotlin *to* WebAssembly. KWA does the opposite: it *runs* WebAssembly, and it is built *on* Kotlin/Native. The historical Kotlin/Native `wasm32` code-generation target is also out of scope; that compile-to-Wasm path has been superseded by Kotlin/Wasm.
 
+## Status
+
+KWA is at Phase 0 of the [roadmap](#phased-roadmap). It decodes the module structure of a WebAssembly 2.0 binary, rejects malformed input with a reason and a byte offset, and prints a module's exports. Instruction decoding, validation and execution do not exist yet.
+
+```sh
+./gradlew check                                   # build and run the tests
+./gradlew :cli:linkReleaseExecutableMacosArm64    # or :cli:linkReleaseExecutableLinuxX64
+cli/build/bin/macosArm64/releaseExecutable/kwa.kexe inspect testdata/exports.wasm
+```
+
+- [docs/usage.md](docs/usage.md) — building, the `kwa` command, tests, limits.
+- [docs/decoder.md](docs/decoder.md) — what the binary decoder accepts and how it reports malformed input.
+- [docs/decisions/](docs/decisions/) — architectural decision records.
+
 ## Goal and scope
 
 The goal is a correct, embeddable, and eventually fast Wasm runtime that can:
