@@ -72,7 +72,8 @@ internal class ByteReader(
         val start = position
         val count = readU32()
         if (count > remaining.toUInt()) {
-            fail(DecodeError.UnexpectedEnd, "unexpected end: $what of $count does not fit in $remaining bytes", start)
+            val detail = "unexpected end: $what is $count, but only $remaining bytes are left"
+            fail(DecodeError.UnexpectedEnd, detail, start)
         }
         return count.toInt()
     }
@@ -85,7 +86,7 @@ internal class ByteReader(
 
     /** A length-prefixed name. The format requires well-formed UTF-8. */
     fun readName(): String {
-        val length = readCount("a name")
+        val length = readCount("name length")
         val start = position
         val encoded = readBytes(length)
         return try {

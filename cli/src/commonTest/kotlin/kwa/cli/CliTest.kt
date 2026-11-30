@@ -63,6 +63,15 @@ class CliTest {
     }
 
     @Test
+    fun inspectSaysHowMuchOfATruncatedModuleIsMissing() {
+        // A type section that declares 5 bytes and is followed by 2.
+        val io = FakeIo(mapOf("cut.wasm" to HEADER + bytes(0x01, 0x05, 0x00, 0x00)))
+        assertEquals(EXIT_FAILURE, runCli(listOf("inspect", "cut.wasm"), io))
+        val expected = "kwa: cut.wasm: malformed module: unexpected end: section size is 5, but only 2 bytes are left"
+        assertEquals(listOf("$expected (at byte 9)"), io.err)
+    }
+
+    @Test
     fun inspectReportsUnreadableFiles() {
         val io = FakeIo()
         assertEquals(EXIT_FAILURE, runCli(listOf("inspect", "missing.wasm"), io))

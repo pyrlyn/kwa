@@ -57,7 +57,7 @@ private class ModuleDecoder(
             val id =
                 SectionId.fromId(idByte)
                     ?: input.fail(DecodeError.InvalidSectionId, "malformed section id ${hex(idByte)}", idOffset)
-            val section = input.slice(input.readCount("a section"))
+            val section = input.slice(input.readCount("section size"))
             if (id != SectionId.Custom) {
                 if (id.ordinal <= last.ordinal) {
                     input.fail(
@@ -152,7 +152,7 @@ private inline fun <T> ByteReader.readVector(
     what: String,
     item: ByteReader.() -> T,
 ): List<T> {
-    val count = readCount("a vector of $what")
+    val count = readCount("number of $what")
     return List(count) { item() }
 }
 
@@ -311,11 +311,11 @@ private fun ByteReader.readDataSegment(): DataSegment {
             DATA_ACTIVE_EXPLICIT_MEMORY.toUInt() -> DataMode.Active(readU32(), readConstExpression())
             else -> fail(DecodeError.InvalidSegmentFlags, "malformed data segment flags $flags", at)
         }
-    return DataSegment(mode, readBytes(readCount("data segment bytes")))
+    return DataSegment(mode, readBytes(readCount("data segment size")))
 }
 
 private fun ByteReader.readFunctionBody(): FunctionBody {
-    val body = slice(readCount("a function body"))
+    val body = slice(readCount("function body size"))
     var total = 0UL
     val locals =
         body.readVector("local groups") {
