@@ -20,6 +20,7 @@ modules.
 - [KWA against the two picks](#kwa-against-the-two-picks)
 - [What KWA needs](#what-kwa-needs)
 - [What to borrow](#what-to-borrow)
+- [How Wasmtime is typically used](#how-wasmtime-is-typically-used)
 - [Sources](#sources)
 
 ## The candidates
@@ -253,6 +254,20 @@ In order of impact on the two axes; the task ids are the README's.
   before an optimizing one.
 - **wasm3's resource caps** for small devices: a linear-memory limit below 64 KiB and gas metering
   in the interpreter loop.
+
+## How Wasmtime is typically used
+
+Wasmtime is most often embedded as a function-call runtime, not run as a long-lived server. The
+host process (a serverless platform, a plugin host, a database UDF engine, a proxy filter) loads a
+precompiled module, creates a fresh instance for one request, calls an export, reads the result and
+throws the instance away. The sandbox, not the process, is the unit of isolation, so untrusted code
+runs on demand with its own memory and limits and leaves nothing behind.
+
+That pattern is why Wasmtime invests in fast instantiation (precompiled `.cwasm` artifacts, the
+pooling allocator with copy-on-write memory) and in per-call limits (fuel and epoch interruption)
+rather than in steady-state server throughput alone. For KWA it means the call path matters as much
+as the interpreter loop: instantiate, call one function, return a value and drop the store should
+be cheap and measured on its own (cold start in zbmk).
 
 ## Sources
 
