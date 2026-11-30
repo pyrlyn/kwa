@@ -1,0 +1,7 @@
+memory "memory" min=1 max=2
+table "table" funcref min=1
+global "counter" (mut i32)
+global "answer" i64
+func "add" (param i32 i32) (result i32)
+func "swap" (param i32 i64) (result i64 i32)
+func "_start"

@@ -1,0 +1,43 @@
+# KWA: build, unit tests and the CLI smoke test on macOS (Apple Silicon) and Linux x86_64.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: macosArm64
+            link-task: linkReleaseExecutableMacosArm64
+          - runner: ubuntu-26.04
+            target: linuxX64
+            link-task: linkReleaseExecutableLinuxX64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      # The Kotlin/Native compiler and its LLVM toolchain are downloaded here on first use; they
+      # change only with the Kotlin version, which is pinned in build.gradle.kts.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}
+      - name: Build and test
+        run: ./gradlew check :cli:${{ matrix.link-task }} --console=plain
+      - name: Smoke test the executable
+        run: scripts/smoke.sh cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe

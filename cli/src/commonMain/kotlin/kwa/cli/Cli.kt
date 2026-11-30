@@ -1,0 +1,131 @@
+package kwa.cli
+
+import kwa.binary.ModuleDecodeException
+import kwa.binary.decodeModule
+import kwa.module.Export
+import kwa.module.ExternalKind
+import kwa.module.FunctionType
+import kwa.module.GlobalType
+import kwa.module.Limits
+import kwa.module.Module
+
+internal const val EXIT_OK = 0
+internal const val EXIT_FAILURE = 1
+internal const val EXIT_USAGE = 2
+
+private const val COMMAND_INSPECT = "inspect"
+private val HELP_FLAGS = setOf("-h", "--help", "help")
+
+private const val HEX_RADIX = 16
+
+internal val USAGE =
+    """
+    usage: kwa <command>
+
+    Commands:
+      inspect <file.wasm>   Decode a module and print its exports, one per line.
+      help                  Print this text.
+
+    Exit status: 0 on success, 1 if the file cannot be read or is not a well-formed
+    module, 2 on a usage error.
+    """.trimIndent()
+
+internal class FileReadException(
+    message: String,
+) : Exception(message)
+
+/** How the CLI reaches the outside world. Tests replace it, so the logic runs without files. */
+internal interface CliIo {
+    /** Reads a whole file, or throws [FileReadException]. */
+    fun readFile(path: String): ByteArray
+
+    fun out(line: String)
+
+    fun err(line: String)
+}
+
+internal fun runCli(
+    args: List<String>,
+    io: CliIo,
+): Int {
+    val command = args.firstOrNull()
+    val operands = args.drop(1)
+    return when {
+        command in HELP_FLAGS && operands.isEmpty() -> {
+            io.out(USAGE)
+            EXIT_OK
+        }
+        command == COMMAND_INSPECT && operands.size == 1 -> inspect(operands.single(), io)
+        else -> {
+            io.err(USAGE)
+            EXIT_USAGE
+        }
+    }
+}
+
+private fun inspect(
+    path: String,
+    io: CliIo,
+): Int {
+    val bytes =
+        try {
+            io.readFile(path)
+        } catch (failure: FileReadException) {
+            io.err("kwa: ${failure.message}")
+            return EXIT_FAILURE
+        }
+    val module =
+        try {
+            decodeModule(bytes)
+        } catch (failure: ModuleDecodeException) {
+            io.err("kwa: $path: malformed module: ${failure.message}")
+            return EXIT_FAILURE
+        }
+    module.exports.forEach { io.out(describeExport(module, it)) }
+    return EXIT_OK
+}
+
+/** One export in a form close to the text format, e.g. `func "add" (param i32 i32) (result i32)`. */
+internal fun describeExport(
+    module: Module,
+    export: Export,
+): String {
+    val detail =
+        when (export.kind) {
+            ExternalKind.Function -> module.functionType(export.index)?.let(::describeFunctionType)
+            ExternalKind.Table ->
+                module.tableType(export.index)?.let { " ${it.elementType.text}${describeLimits(it.limits)}" }
+            ExternalKind.Memory -> module.memoryType(export.index)?.let { describeLimits(it.limits) }
+            ExternalKind.Global -> module.globalType(export.index)?.let(::describeGlobalType)
+        }
+    // The module is decoded but not validated, so an export may name something that does not exist.
+    return "${export.kind.text} ${quote(export.name)}${detail ?: " <unresolved index ${export.index}>"}"
+}
+
+private fun describeFunctionType(type: FunctionType): String =
+    buildString {
+        if (type.parameters.isNotEmpty()) append(type.parameters.joinToString(" ", " (param ", ")") { it.text })
+        if (type.results.isNotEmpty()) append(type.results.joinToString(" ", " (result ", ")") { it.text })
+    }
+
+private fun describeGlobalType(type: GlobalType): String =
+    if (type.mutable) " (mut ${type.valueType.text})" else " ${type.valueType.text}"
+
+private fun describeLimits(limits: Limits): String = " min=${limits.min}" + (limits.max?.let { " max=$it" } ?: "")
+
+/**
+ * Quotes a name the way the text format does. Names come from an untrusted file, so control
+ * characters are escaped rather than sent to the terminal.
+ */
+internal fun quote(name: String): String =
+    buildString {
+        append('"')
+        for (char in name) {
+            when {
+                char == '"' || char == '\\' -> append('\\').append(char)
+                char.isISOControl() -> append("\\u{").append(char.code.toString(HEX_RADIX)).append('}')
+                else -> append(char)
+            }
+        }
+        append('"')
+    }
