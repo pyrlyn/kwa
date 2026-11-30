@@ -25,6 +25,4 @@ Pull request: https://github.com/pyrlyn/kwa/pull/3
 
 ## Left open
 
-- `roadmap.md` and `toolchain.md` are added by another pull request; the T01 entry and the toolchain
-  rows are updated once it is merged.
 - Linux x86_64 was built and tested only in CI.

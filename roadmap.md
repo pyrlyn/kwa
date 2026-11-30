@@ -7,7 +7,6 @@ what is still unclaimed. Remove a line when its task moves into `plan/`.
 
 Critical path, in order:
 
-- T01 — Wasm target in the Kotlin/Native compiler
 - T02 — Linear memory management
 - T03 — Stack and locals
 - T04 — Direct and indirect calls
