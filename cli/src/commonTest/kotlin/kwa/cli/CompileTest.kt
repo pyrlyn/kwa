@@ -9,6 +9,7 @@ import kotlin.test.assertTrue
 private class MemoryIo(
     vararg files: Pair<String, ByteArray>,
 ) : CliIo {
+    override val wasi: WasiHost = TestWasiHost()
     val files = mutableMapOf(*files)
     val out = mutableListOf<String>()
     val err = mutableListOf<String>()
@@ -73,11 +74,11 @@ class CompileTest {
 
         val metered = listOf("run", FLAG_ALLOW_PRECOMPILED, "--gas", "1000", "add.cwasm", "add", "1", "2")
         assertEquals(EXIT_USAGE, runCli(metered, io))
-        assertEquals(listOf("kwa: --gas cannot be used with --allow-precompiled: native code does not meter gas"), io.err)
+        assertEquals(listOf("kwa: run: --gas cannot be used with --allow-precompiled: native code does not meter gas"), io.err)
 
         io.err.clear()
         assertEquals(EXIT_USAGE, runCli(listOf("run", FLAG_ALLOW_PRECOMPILED, FLAG_ALLOW_PRECOMPILED, "add.cwasm", "add", "1", "2"), io))
-        assertContains(io.err.single(), "usage: kwa")
+        assertEquals(listOf("kwa: run: --allow-precompiled is given twice"), io.err)
     }
 
     @Test

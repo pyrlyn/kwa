@@ -1,4 +1,4 @@
-# 0006. Ahead-of-time compilation through LLVM IR and a loadable library
+# 0007. Ahead-of-time compilation through LLVM IR and a loadable library
 
 ## Context
 

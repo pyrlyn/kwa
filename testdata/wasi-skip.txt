@@ -1,0 +1,4 @@
+# Official WASI preview 1 tests that scripts/wasi.py does not run.
+#
+# One entry per line: <language>/<test> <reason>. An entry that matches no test fails a full run,
+# so the list cannot rot.

@@ -37,14 +37,12 @@ is an ordinary native binary and can be renamed or copied anywhere.
 ```text
 kwa inspect <file.wasm>       Decode a module and print its exports, one per line.
 kwa validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
-kwa run [--gas <n>] [--max-memory <bytes>] <file.wasm> <export> [argument...]
+kwa run [option...] <file.wasm> [-- argument...]
+                              Run a WASI command: call _start with the arguments and
+                              exit with the status the guest passes to proc_exit.
+kwa run [option...] <file.wasm> <export> [number...]
                               Instantiate a module and call an exported function with
                               the given numbers; print each result on its own line.
-                              --gas allows n Wasm instructions, then traps; --max-memory
-                              caps each linear memory.
-kwa run --allow-precompiled [--max-memory <bytes>] <file.cwasm> <export> [argument...]
-                              The same for an artifact of `kwa compile`: the compiled
-                              functions run as native code.
 kwa compile <file.wasm> [-o <file.cwasm>] [--emit-llvm <file.ll>]
                               Compile a module ahead of time to native code (needs clang)
                               and write the artifact; print which functions stay in the
@@ -105,8 +103,22 @@ valid.
 
 ### `kwa run`
 
-Decodes, validates and instantiates the module (its start function runs), then calls the exported
-function with the arguments and prints each result on its own line:
+Decodes, validates and instantiates the module (its start function runs) with the
+[WASI preview 1](wasi.md) imports. Without an export name, or with `--` after the file, it runs the
+module as a WASI command:
+
+```console
+$ kwa run --dir ./data::/data --env GREETING=hello guest.wasm -- /data a b
+$ kwa run testdata/wasi/hello.wasm; echo $?
+hello, wasi
+1
+```
+
+The WASI options (`--dir HOST[::GUEST]`, `--memdir [HOST::]GUEST`, `--env KEY=VALUE`), the exit
+status of a command and what the guest can reach are in [wasi.md](wasi.md#running-a-program).
+
+With an export name, it calls that function with the arguments and prints each result on its own
+line:
 
 ```console
 $ kwa run testdata/run.wasm fac 20
@@ -123,8 +135,9 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   `Infinity`). Reference parameters cannot be passed.
 - Results: integers are printed signed, floats in Kotlin's notation, references as `ref.null func`,
   `ref.func`, `ref.null extern` or `ref.extern`.
-- No imports are provided yet, so a module that imports anything fails with
-  `cannot link: unknown import: <module>.<name>` (WASI is task T05).
+- Only the WASI imports are provided, so a module that imports anything else fails with
+  `cannot link: unknown import: <module>.<name>`. A module that exports `memory` can use WASI from
+  the called function too.
 - A trap ends the call with `kwa: <file>: trap: <reason>` and exit status 1. The reasons are those
   of the official tests: `unreachable`, `integer divide by zero`, `integer overflow`,
   `invalid conversion to integer`, `out of bounds memory access`, `out of bounds table access`,
@@ -132,7 +145,7 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   `call stack exhausted`; and, with the options below, `out of gas` and `resource limit exceeded`.
 - A wrong number of arguments or one that does not parse is a usage error (exit status 2).
 
-Options, before the file:
+Options, before the file (the WASI ones are in [wasi.md](wasi.md#running-a-program)):
 
 - `--gas <n>`: the guest may execute about `n` Wasm instructions (start function included), then
   traps with `out of gas`. How gas is charged is in [execution](execution.md#limits-for-guests).
@@ -147,9 +160,15 @@ $ kwa run --gas 100000000 testdata/bench.wasm fib 20
 6765
 ```
 
+Each of these takes a whole number of zero or more and may appear once; anything else is a usage
+error.
+
 - `--allow-precompiled`: the file is an artifact of [`kwa compile`](#kwa-compile) rather than a
-  module; its compiled functions run as native code ([AOT](aot.md)). `--max-memory` applies;
-  `--gas` cannot be combined with it (native code does not meter), which is a usage error.
+  module; its compiled functions run as native code ([AOT](aot.md)), WASI commands included.
+  `--max-memory` and the WASI options apply; `--gas` cannot be combined with it (native code does
+  not meter), which is a usage error. An artifact that is malformed, or was built by another engine
+  version, for another target or from another module, is refused with
+  `kwa: <file>: cannot load artifact: <reason>` and exit status 1.
 
 ```console
 $ kwa compile testdata/run.wasm -o run.cwasm
@@ -158,11 +177,6 @@ func 2: interpreter: more than one result
 $ kwa run --allow-precompiled run.cwasm fac 20
 2432902008176640000
 ```
-
-`--gas` and `--max-memory` take a whole number of zero or more; each option may appear once;
-anything else is a usage error. An artifact that is malformed, or was built by another engine
-version, for another target or from another module, is refused with
-`kwa: <file>: cannot load artifact: <reason>` and exit status 1.
 
 ### `kwa compile`
 
@@ -174,8 +188,8 @@ Decodes and validates the module, compiles every supported function ahead of tim
 with clang and writes the artifact, by default next to the input with the extension `.cwasm`. It
 prints how many functions were compiled and, for each function that stays in the interpreter, its
 index and the reason. `--emit-llvm` also writes the LLVM IR the native code was built from. The
-compiler is `clang` on the `PATH` unless `KWA_CC` names another one. See [AOT](aot.md) for how it works, what is
-compiled, and its limits.
+compiler is `clang` on the `PATH` unless `KWA_CC` names another one. See [AOT](aot.md) for how it
+works, what is compiled, and its limits.
 
 ### `kwa script`
 
@@ -193,8 +207,9 @@ stable one. The host module `spectest` of the reference interpreter (`print*`, `
 | Status | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | A file cannot be read or written, is not a well-formed binary module or, for `validate`, `run` and `compile`, is not a valid one; an artifact is refused; `compile` cannot run clang; `run` cannot link the module or the call traps; a `script` command fails. |
-| 2 | Usage error: unknown command or wrong number of arguments. |
+| 1 | A file cannot be read or written, is not a well-formed binary module or, for `validate`, `run` and `compile`, is not a valid one; an artifact is refused; `compile` cannot run clang; `run` cannot link the module, finds no `_start` for a command, or the call traps; a `script` command fails. |
+| 2 | Usage error: unknown command or option, wrong number of arguments, a missing `--dir` directory, `--gas` with `--allow-precompiled`. |
+| other | A WASI command exits with the status it passes to `proc_exit`. |
 
 Results go to standard output. Errors go to standard error, prefixed with `kwa:`.
 
@@ -215,9 +230,20 @@ status for bad input and wrong usage:
 scripts/smoke.sh cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test and the official core tests
-(interpreted and with `--aot`) on macOS arm64 and Linux x86_64 for every pull request and every
-push to `main`.
+CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
+(interpreted and with `--aot`) and the WASI tests on macOS arm64 and Linux x86_64 for every pull
+request and every push to `main`.
+
+### WASI tests
+
+```sh
+git submodule update --init third_party/wasi-testsuite
+python3 scripts/wasi.py cli/build/bin/macosArm64/releaseExecutable/kwa.kexe --reference wasmtime
+scripts/wasi-guests.sh cli/build/bin/macosArm64/releaseExecutable/kwa.kexe wasmtime
+```
+
+`scripts/wasi.py` runs the official wasi-testsuite (preview 1), `scripts/wasi-guests.sh` a small
+Rust program; both can compare with Wasmtime. Both are described in [wasi.md](wasi.md#tests).
 
 ### Official core tests
 
@@ -302,14 +328,17 @@ CI uses `wasm-tools` 1.263.0; another version may convert the scripts differentl
 
 ### Fixtures
 
-`testdata/exports.wasm`, `testdata/invalid.wasm` and `testdata/run.wasm` are built from the `.wat`
-files next to them and
+`testdata/exports.wasm`, `testdata/invalid.wasm`, `testdata/run.wasm` and the two WASI guests
+`testdata/wasi/hello.wasm` and `testdata/wasi/copy.wasm` are built from the `.wat` files next to
+them and
 committed, so the build and the unit tests need no WebAssembly tooling. After editing a `.wat`,
 rebuild the binary with [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools) and update
 the expectations that depend on it (for `exports`: `testdata/exports.inspect.txt` and the snapshot
 in `ModuleDecoderTest`):
 
 ```sh
+wasm-tools parse testdata/wasi/hello.wat -o testdata/wasi/hello.wasm
+wasm-tools parse testdata/wasi/copy.wat -o testdata/wasi/copy.wasm
 wasm-tools parse testdata/exports.wat -o testdata/exports.wasm
 wasm-tools parse testdata/invalid.wat -o testdata/invalid.wasm
 wasm-tools parse testdata/run.wat -o testdata/run.wasm
@@ -319,14 +348,16 @@ wasm-tools parse testdata/run.wat -o testdata/run.wasm
 
 ## Options
 
-`kwa run` takes `--gas` and `--max-memory` (see [`kwa run`](#kwa-run)); they are off unless given.
-There are no environment variables or build options.
+`kwa run` takes `--gas` and `--max-memory` (see [`kwa run`](#kwa-run)) and the WASI options
+`--dir`, `--memdir` and `--env` ([wasi.md](wasi.md#running-a-program)); all are off unless given, and
+a guest sees no host directory or variable that is not named. There are no environment variables or
+build options.
 
 ## Limits
 
 - Execution limits (memory and table sizes, call depth, gas, speed) are listed in
   [execution.md](execution.md#limits).
-- `run` provides no imports yet.
+- `run` provides only WASI preview 1; its own limits are in [wasi.md](wasi.md#limits).
 - `validate` stops at the first error of each file.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [decoder.md](decoder.md) are decoded. A module that uses anything

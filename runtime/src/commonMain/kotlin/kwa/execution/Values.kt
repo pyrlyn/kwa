@@ -116,6 +116,15 @@ public class Trap(
     cause: Throwable? = null,
 ) : Exception(if (detail == null) kind.message else "${kind.message}: $detail", cause)
 
+/**
+ * Thrown by a host function to end the guest on purpose rather than with a trap, as WASI
+ * `proc_exit` does. The engine drops every guest frame and rethrows it, unchanged, to the caller
+ * of [Store.invoke]; any other exception from a host function becomes a [Trap].
+ */
+public open class HostExit(
+    message: String,
+) : Exception(message)
+
 /** Why a module could not be linked against its imports. The messages are the test suite's. */
 public enum class LinkError(
     public val message: String,

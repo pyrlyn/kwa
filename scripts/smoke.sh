@@ -112,7 +112,7 @@ expect_in run-out-of-bounds err "trap: out of bounds memory access"
 run run-exhaustion "$EXIT_FAILURE" run "$root/testdata/run.wasm" fac 1000000
 expect_in run-exhaustion err "trap: call stack exhausted"
 
-# `run` provides no imports yet.
+# `run` provides only the WASI imports.
 run run-unlinkable "$EXIT_FAILURE" run "$root/testdata/exports.wasm" add 1 2
 expect_in run-unlinkable err "cannot link: unknown import: env.log"
 
@@ -137,6 +137,31 @@ expect_in memory-capped out "119"
 run memory-past-cap "$EXIT_FAILURE" run --max-memory 100 "$root/testdata/run.wasm" byte 100
 expect_in memory-past-cap err "trap: out of bounds memory access"
 
+# A WASI command: _start runs, the status comes from proc_exit (here argc, the program included).
+HELLO_ARGC=3
+run wasi-hello "$HELLO_ARGC" run "$root/testdata/wasi/hello.wasm" -- a b
+printf 'hello, wasi\n' | diff -u - "$work/wasi-hello.out" >&2 || fail "wasi-hello: output differs"
+expect_empty wasi-hello err
+
+# A host directory: the guest copies in.txt to standard output and to copy.txt.
+mkdir "$work/dir"
+echo "smoke text" >"$work/dir/in.txt"
+run wasi-dir "$EXIT_OK" run --dir "$work/dir::/data" "$root/testdata/wasi/copy.wasm"
+expect_in wasi-dir out "smoke text"
+cmp -s "$work/dir/in.txt" "$work/dir/copy.txt" || fail "wasi-dir: copy.txt differs from in.txt"
+
+# The same in memory: the copy stays inside kwa.
+rm "$work/dir/copy.txt"
+run wasi-memdir "$EXIT_OK" run --memdir "$work/dir::/data" "$root/testdata/wasi/copy.wasm"
+expect_in wasi-memdir out "smoke text"
+[ ! -e "$work/dir/copy.txt" ] || fail "wasi-memdir: the guest wrote to the host directory"
+
+run wasi-no-start "$EXIT_FAILURE" run "$root/testdata/run.wasm"
+expect_in wasi-no-start err "_start"
+
+run wasi-bad-env "$EXIT_USAGE" run --env NOVALUE "$root/testdata/wasi/hello.wasm"
+expect_in wasi-bad-env err "KEY=VALUE"
+
 # Ahead-of-time compilation (docs/aot.md), which needs clang: compile the fixture of `kwa run`
 # (its multi-value function stays in the interpreter), run the native code, and check that traps,
 # the memory cap, a module passed as an artifact and gas are reported.
@@ -157,6 +182,14 @@ run aot-not-an-artifact "$EXIT_FAILURE" run --allow-precompiled "$root/testdata/
 expect_in aot-not-an-artifact err "malformed artifact"
 run aot-gas "$EXIT_USAGE" run --allow-precompiled --gas 100 "$work/run.cwasm" fac 1
 expect_in aot-gas err "native code does not meter gas"
+
+# WASI commands as native code: the imports go through the callbacks, proc_exit crosses native frames.
+run aot-wasi-compile "$EXIT_OK" compile "$root/testdata/wasi/hello.wasm" -o "$work/hello.cwasm"
+run aot-wasi-hello "$HELLO_ARGC" run --allow-precompiled "$work/hello.cwasm" -- a b
+printf 'hello, wasi\n' | diff -u - "$work/aot-wasi-hello.out" >&2 || fail "aot-wasi-hello: output differs"
+run aot-wasi-copy-compile "$EXIT_OK" compile "$root/testdata/wasi/copy.wasm" -o "$work/copy.cwasm"
+run aot-wasi-memdir "$EXIT_OK" run --allow-precompiled --memdir "$work/dir::/data" "$work/copy.cwasm"
+expect_in aot-wasi-memdir out "smoke text"
 
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2

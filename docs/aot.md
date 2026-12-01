@@ -4,7 +4,7 @@ KWA can compile a module ahead of time to native code and save the result as an 
 `.cwasm` file. A later process loads the artifact and runs the compiled functions natively,
 without interpreting them, as `wasmtime compile` and `wasmtime run --allow-precompiled` do.
 Functions the compiler does not support stay in the [interpreter](execution.md). The design is
-recorded in [decision 0006](decisions/0006-aot-compilation.md).
+recorded in [decision 0007](decisions/0007-aot-compilation.md).
 
 ## Quick start
 
@@ -177,7 +177,9 @@ nothing (the system caches the check by content) and cost about 6 ms of hashing,
 
 - On: compile with `kwa compile` (or `compileArtifact`), then run with
   `kwa run --allow-precompiled <file.cwasm>` (or pass `precompiled` to `instantiate`).
-  `--max-memory` applies to native code as well.
+  `--max-memory` applies to native code as well, and so do WASI commands and the WASI options
+  ([wasi.md](wasi.md)): the WASI imports are host functions that native code reaches through its
+  call callback, and `proc_exit` crosses native frames like a trap.
 - Off: run the `.wasm` file as before. Nothing changes for code that does not pass `precompiled`;
   the interpreter is the default and always present.
 - Per function: unsupported functions fall back to the interpreter automatically (see below).
@@ -259,7 +261,7 @@ task's `kwa run --allow-precompiled`, and Wasmtime is 50.0.1 with Cranelift, `wa
   keeps the loop.
 - BLAKE3 and JSON are 1.8× and 4× behind Wasmtime. Both modules use `call_indirect` (every one is a
   callback into Kotlin here, inlined table checks in Cranelift) and much memory traffic, whose bounds
-  checks Wasmtime removes with guard pages. These are the next steps (see decision 0006).
+  checks Wasmtime removes with guard pages. These are the next steps (see decision 0007).
 - `kwa compile` itself takes about 50 ms for `bench.wasm` and 0.7 s for the 60 KB Zig module (clang
   at `-O2`).
 
@@ -278,7 +280,7 @@ hyperfine -N -w 2 -r 10 \
 
 ## Limitations
 
-- Needs clang at compile time; there is no built-in code generator (decision 0006).
+- Needs clang at compile time; there is no built-in code generator (decision 0007).
 - Two targets: `arm64-apple-macosx11.0.0` and `x86_64-unknown-linux-gnu`. An artifact runs only on
   the target and engine version that built it.
 - No gas metering in native code; no interruption of native code other than a trap.

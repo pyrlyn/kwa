@@ -28,14 +28,17 @@ Pull request: https://github.com/pyrlyn/kwa/pull/10
   `llvm.maximum` in a `strictfp` function (found by CI; `min`/`max` are now compares and selects,
   and a test compiles the IR for every target); LLVM's tail-call elimination turned infinite
   recursion into a loop that never hit the stack check (`notail`).
-- Docs: `docs/aot.md`, `docs/execution.md`, `docs/usage.md`, decision 0006, `toolchain.md` (clang),
+- Docs: `docs/aot.md`, `docs/execution.md`, `docs/usage.md`, decision 0007, `toolchain.md` (clang),
   CI runs the official tests with `--aot` too.
+- WASI (T05) was merged in from `main`: `kwa run --allow-precompiled` runs WASI commands too
+  (`_start` through native code, `proc_exit` across native frames), with a CLI test and two smoke
+  checks. The decision record became 0007 because 0006 is WASI's.
 
 ## How it was checked
 
-- `./gradlew check`: 226 runtime tests (16 in `AotTest`, plus `ArtifactTest`, `LlvmEmitterTest`,
-  `Sha256Test`) and 33 CLI tests pass on macOS arm64.
-- `scripts/smoke.sh` passes, with 8 new AOT checks.
+- `./gradlew check`: 291 runtime tests (16 in `AotTest`, plus `ArtifactTest`, `LlvmEmitterTest`,
+  `Sha256Test`) and 45 CLI tests pass on macOS arm64, after the merge with WASI.
+- `scripts/smoke.sh` passes, with 10 new AOT checks; `scripts/wasi.py` still passes 72 of 72.
 - `scripts/spec.py`: 25 241 executing commands, 0 failures, interpreted and with `--aot`.
 - Coverage: of the 4 547 functions in the 1 243 official test modules with code, 4 319 (95 %) are
   compiled to native code; the rest fall back (table instructions 103, several results 44, passive

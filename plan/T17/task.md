@@ -28,7 +28,7 @@ Done means:
 - Tests: compile → save → load → run equivalence, header mismatches, traps.
 - Speed: `fib(30)`, `fib(40)`, BLAKE3, JSON and the counting loop against the stack interpreter,
   the register code and Wasmtime's AOT.
-- Docs: `docs/aot.md`, `docs/execution.md`, `docs/usage.md`, decision 0006, `toolchain.md`.
+- Docs: `docs/aot.md`, `docs/execution.md`, `docs/usage.md`, decision 0007, `toolchain.md`.
 
 Constraints: only toolchains already on the machines (clang), no new dependencies.
 
@@ -38,7 +38,7 @@ locally and in CI.
 ## Execution plan
 
 1. Decision: LLVM IR text compiled by clang into a shared library inside the artifact, loaded with
-   `dlopen` (decision 0006).
+   `dlopen` (decision 0007).
 2. ABI (`AotAbi.kt`), artifact format and SHA-256 (`Artifact.kt`, `Sha256.kt`).
 3. LLVM emitter for the supported subset, with the fallback reasons.
 4. Native side: clang, scratch files, `dlopen`, the binding with callbacks and trap handling.

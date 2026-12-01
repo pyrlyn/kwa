@@ -217,6 +217,8 @@ public class Store(
                 function.body(List(arguments.size) { fromSlot(parameters[it], arguments[it]) })
             } catch (trap: Trap) {
                 throw trap
+            } catch (exit: HostExit) {
+                throw exit
             } catch (failure: Exception) {
                 throw Trap(TrapKind.HostFunction, failure.message ?: failure::class.simpleName, failure)
             }

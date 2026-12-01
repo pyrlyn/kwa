@@ -55,8 +55,9 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | `Trap` | Execution stopped; `kind` is a `TrapKind` whose `message` is the wording of the official tests. |
 | `LinkException` | An import is missing (`unknown import`) or has another type (`incompatible import type`). |
 
-A host function that throws a `Trap` traps the guest with it; any other exception becomes a trap of
-kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
+A host function that throws a `Trap` traps the guest with it; one that throws a `HostExit` (WASI's
+`proc_exit` throws `WasiExit`) stops the guest and reaches the caller of `invoke` unchanged; any
+other exception becomes a trap of kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
 usable, with whatever the guest wrote before it.
 
 `instantiate` expects a module that passed `validateModule`; it does not validate again.
@@ -288,5 +289,5 @@ Other limits:
 - Speed: see [Speed](#speed). Dispatch is still one `when` over the opcode (Kotlin/Native has no
   guaranteed tail calls or computed goto). Ahead-of-time compilation to native code is in
   [aot.md](aot.md) (T17); a JIT is task T18.
-- `kwa run` provides no imports (WASI is task T05), takes only numeric arguments and prints floats
-  in Kotlin's notation.
+- `kwa run` provides only the WASI preview 1 imports ([wasi.md](wasi.md)); an exported function
+  takes only numeric arguments, and floats are printed in Kotlin's notation.
