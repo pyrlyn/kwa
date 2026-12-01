@@ -1,7 +1,9 @@
 # Execution
 
-KWA executes a validated module with an interpreter written in Kotlin. This page covers the
-embedding API, how the interpreter works, how to run and test it, its speed and its limits. The
+KWA executes a validated module with an interpreter written in Kotlin, or, for an artifact
+compiled ahead of time, with native code that falls back to the interpreter function by function
+([aot.md](aot.md)). This page covers the embedding API, how the interpreter works, how to run and
+test it, its speed and its limits. The
 design is recorded in [decision 0003](decisions/0003-interpreter.md) (the engine),
 [decision 0004](decisions/0004-register-bytecode.md) (its register code) and
 [decision 0005](decisions/0005-operand-variants-and-limits.md) (constant operand forms, gas and the
@@ -45,6 +47,7 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [Limits for guests](#limits-for-guests). `Store()` has no limits. |
 | `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
+| `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [aot.md](aot.md). |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
 | `ModuleInstance` | `exports`, `export(name)`, `invoke(name, arguments)`. |
 | `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance` | The externs; `Store.hostFunction`, `table`, `memory` and `global` create host-side ones. |
@@ -134,6 +137,11 @@ runner's entry point. Programs that do not call `instantiate` pay nothing for it
 
 The register code replaced the stack code of T01.3 behind the same API; there is no switch back.
 A function is compiled on its first call, and only then.
+
+Native code is opt-in per instance: `instantiate(..., precompiled = code)` with an artifact from
+`kwa compile` (`kwa run --allow-precompiled`). Without it nothing changes. A function with native
+code is called directly by the interpreter, and native code calls interpreted functions back, so
+one instance can mix both; see [aot.md](aot.md#turning-it-on-and-off).
 
 ## Limits for guests
 
@@ -252,6 +260,12 @@ on every run.
 - KWA's counting loop is faster than Pulley's; calls (`fib`) are about 2× behind, BLAKE3 2×,
   JSON 1.5×.
 
+### Native code (T17)
+
+Ahead-of-time compiled code runs these workloads 6–150× faster than the register code: `fib(30)`
+in 7 ms, `fib(40)` in 367 ms, BLAKE3 in 9 ms, JSON in 37 ms. The table, with Wasmtime's AOT for
+comparison, is in [aot.md](aot.md#speed).
+
 ## Limits
 
 | Limit | Value | Constant |
@@ -272,6 +286,7 @@ Other limits:
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).
 - Speed: see [Speed](#speed). Dispatch is still one `when` over the opcode (Kotlin/Native has no
-  guaranteed tail calls or computed goto). AOT and JIT are tasks T17 and T18.
+  guaranteed tail calls or computed goto). Ahead-of-time compilation to native code is in
+  [aot.md](aot.md) (T17); a JIT is task T18.
 - `kwa run` provides no imports (WASI is task T05), takes only numeric arguments and prints floats
   in Kotlin's notation.

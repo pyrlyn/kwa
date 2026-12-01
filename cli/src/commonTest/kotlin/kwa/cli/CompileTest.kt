@@ -63,6 +63,24 @@ class CompileTest {
     }
 
     @Test
+    fun precompiledRunsTakeTheMemoryCapButNotGas() {
+        val io = MemoryIo("add.wasm" to ADD_MODULE)
+        assertEquals(EXIT_OK, runCli(listOf("compile", "add.wasm"), io))
+        io.out.clear()
+        val capped = listOf("run", "--max-memory", "100", FLAG_ALLOW_PRECOMPILED, "add.cwasm", "add", "1", "2")
+        assertEquals(EXIT_OK, runCli(capped, io), "${io.err}")
+        assertEquals(listOf("3"), io.out)
+
+        val metered = listOf("run", FLAG_ALLOW_PRECOMPILED, "--gas", "1000", "add.cwasm", "add", "1", "2")
+        assertEquals(EXIT_USAGE, runCli(metered, io))
+        assertEquals(listOf("kwa: --gas cannot be used with --allow-precompiled: native code does not meter gas"), io.err)
+
+        io.err.clear()
+        assertEquals(EXIT_USAGE, runCli(listOf("run", FLAG_ALLOW_PRECOMPILED, FLAG_ALLOW_PRECOMPILED, "add.cwasm", "add", "1", "2"), io))
+        assertContains(io.err.single(), "usage: kwa")
+    }
+
+    @Test
     fun aModuleIsNotAnArtifact() {
         val io = MemoryIo("add.wasm" to ADD_MODULE)
         assertEquals(EXIT_FAILURE, runCli(listOf("run", FLAG_ALLOW_PRECOMPILED, "add.wasm", "add", "1", "2"), io))

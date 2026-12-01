@@ -8,8 +8,9 @@
   (memory 1 3)
   (global $counter (mut i32) (i32.const 0))
   (global $scale f64 (f64.const 1.5))
-  (table 4 funcref)
+  (table 6 funcref)
   (elem (i32.const 0) $add $sub $fib)
+  (elem (i32.const 5) $countdown)
   (data (i32.const 16) "\01\02\03\04\05\06\07\08")
 
   (func $add (type $binary) local.get 0 local.get 1 i32.add)
@@ -206,4 +207,32 @@
 
   (func (export "unreachable") unreachable)
   (func $deep (export "deep") (param i32) (result i32)
-    local.get 0 i32.const 1 i32.add call $deep))
+    local.get 0 i32.const 1 i32.add call $deep)
+
+  ;; Stays in the interpreter as well, and calls compiled code from there.
+  (func (export "fallback_calls") (param i32) (result i32)
+    table.size 0 local.get 0 call $fib i32.add)
+
+  ;; Recursion through call_indirect (element 5 is this function): deeper than the limit on host
+  ;; functions re-entering the engine, which native calls must not count against.
+  (func $countdown (export "countdown") (param i32) (result i32)
+    local.get 0
+    i32.eqz
+    if (result i32)
+      i32.const 0
+    else
+      local.get 0
+      i32.const 1
+      i32.sub
+      i32.const 5
+      call_indirect (param i32) (result i32)
+      i32.const 1
+      i32.add
+    end)
+
+  ;; Operations LLVM would fold to their operand, passing a signalling NaN through unchanged;
+  ;; Wasm wants a quiet NaN back.
+  (func (export "sub_zero") (param f32) (result f32) local.get 0 f32.const 0 f32.sub)
+  (func (export "mul_one") (param f64) (result f64) local.get 0 f64.const 1 f64.mul)
+  (func (export "div_neg_one") (param f64) (result f64) local.get 0 f64.const -1 f64.div)
+  (func (export "promote_demote") (param f32) (result f32) local.get 0 f64.promote_f32 f32.demote_f64))

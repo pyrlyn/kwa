@@ -124,17 +124,14 @@ public actual fun loadArtifact(
 }
 
 /**
- * Loads [library]. With a cache directory it is opened from (or first written to) the file named
- * by its SHA-256 there; without one it is written to a scratch file, loaded, and the file deleted
- * again: a loaded library stays mapped after its file is gone. The library is never unloaded,
- * since functions bound to instances may still point into it.
+ * Loads [library]: writes it to a scratch file, loads that, and deletes the file again; a loaded
+ * library stays mapped after its file is gone. The library is never unloaded, since functions
+ * bound to instances may still point into it.
  */
 private fun openLibrary(
     library: ByteArray,
     options: AotOptions,
 ): COpaquePointer {
-    val cache = options.cacheDirectory ?: environment(CACHE_VARIABLE)
-    if (cache != null) return dlopenChecked(cachedLibrary(cache.trimEnd('/'), library))
     val path = createScratchFile(scratchDirectory(options))
     try {
         writeWholeFile(path, library)
@@ -146,35 +143,6 @@ private fun openLibrary(
 
 private fun dlopenChecked(path: String): COpaquePointer =
     dlopen(path, RTLD_NOW or RTLD_LOCAL) ?: throw AotException(AotError.Load, dlerror()?.toKString() ?: "dlopen failed")
-
-/** The path of [library] in the cache [directory], written there first (atomically, by rename) if it is missing. */
-private fun cachedLibrary(
-    directory: String,
-    library: ByteArray,
-): String {
-    val path = "$directory/$CACHE_PREFIX${toHex(sha256(library))}$CACHE_SUFFIX"
-    if (fileExists(path)) return path
-    makeDirectory(directory)
-    val temporary = createScratchFile(directory)
-    try {
-        writeWholeFile(temporary, library)
-        renameFile(temporary, path)
-    } catch (failure: AotException) {
-        removeFile(temporary)
-        throw failure
-    }
-    return path
-}
-
-private const val CACHE_VARIABLE = "KWA_AOT_CACHE"
-private const val CACHE_PREFIX = "kwa-aot-"
-private const val CACHE_SUFFIX = ".so"
-private const val HEX_RADIX = 16
-private const val HEX_DIGITS_PER_BYTE = 2
-private const val BYTE_MASK = 0xFF
-
-private fun toHex(bytes: ByteArray): String =
-    bytes.joinToString("") { (it.toInt() and BYTE_MASK).toString(HEX_RADIX).padStart(HEX_DIGITS_PER_BYTE, '0') }
 
 private class NativeModuleCode(
     override val module: Module,

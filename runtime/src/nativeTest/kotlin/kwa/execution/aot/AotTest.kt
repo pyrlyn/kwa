@@ -1,19 +1,11 @@
-@file:OptIn(ExperimentalForeignApi::class)
-
 package kwa.execution.aot
-
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.pointed
-import kotlinx.cinterop.toKString
-import platform.posix.closedir
-import platform.posix.opendir
-import platform.posix.readdir
-import platform.posix.rmdir
 
 import kwa.binary.decodeModule
 import kwa.execution.ImportResolver
 import kwa.execution.ModuleInstance
+import kwa.execution.PAGE_SIZE
 import kwa.execution.Store
+import kwa.execution.StoreLimits
 import kwa.execution.Trap
 import kwa.execution.TrapKind
 import kwa.execution.Value
@@ -36,31 +28,77 @@ import kotlin.test.assertTrue
 private val AOT_MODULE: ByteArray =
     hex(
         """
-        0061736d0100000001540f60027f7f017f60017f017f60017f017e60027e7e017e60017e017e60017c017f60017d017e
-        60027d7d017d60027c7e017c60027c7c017f60027f7f027f7f60037f7e7e017e60037f7f7f017f6000017f600000020c
-        0104686f7374036164640000031f1e00000102010000030104050605070809020101010101010b0c000d010e01040401
-        7000040504010101030612027f0141000b7c0044000000000000f83f0b07fd011c036669620003056669623634000405
-        636f756e740005056469765f7300060572656d5f730007076469765f7536340008046269747300090477696465000a05
-        7472756e63000b097472756e635f753634000c097472756e635f736174000d05666c6f6174000e06646f75626c65000f
-        07636f6d706172650010066d656d6f727900110467726f7700120462756c6b0013046c6f61640014047469636b001506
-        7377697463680016047061697200170673656c656374001808696e646972656374001904686f7374001a0a7461626c65
-        5f73697a65001b0e63616c6c735f66616c6c6261636b001c0b756e726561636861626c65001d0464656570001e090901
-        0041000b030102030a80041e0700200020016a0b0700200020016b0b1c002000410248047f200005200041016b100320
-        0041026b10036a0b0b2901027e42012102024003402000450d01200120027c200221012102200041016b21000c000b0b
-        20010b2101017f024003402000450d01200120006a2101200041016b21000c000b0b20010b0700200020016d0b070020
-        0020016f0b070020002001800b1d002000672000686a2000696a20004105777320004121766a2000c06a0b1800200042
-        037e200042c1008685200042078a7c2000c47d0b05002000aa0b05002000af0b06002000fc030b1b0020002001962000
-        2001979220009092200191922000200198940b160020009c2001baa02301a220009a99a12000b6bba30b190020002001
-        632000200162410174722000200166410274720b1c00200020002d001041e4006a3b0120200029031020002e0120ac7c
-        0b0c00200040003f004110746a0b240041c00020004108fc0b0041c80041104108fc0a000041c00028020041cc002802
-        006a0b070020002802000b0b00230020006a240023000b1f00027f02400240024020000e020001020b410a0c020b4114
-        0c010b411e0b0b150020004101020a41026a0b6c2000040141016a0b0b09002001200220001b0b0b0020012002200011
-        00000b0b0020002001100041016a0b0500fc10000b0700101b20006a0b0300000b0900200041016a101e0b0b0e010041
-        100b080102030405060708005c046e616d65012c060008686f73745f6164640103616464020373756203036669621b0a
-        7461626c655f73697a651e04646565700209010402010161020162040901000662696e6172790711020007636f756e74
-        657201057363616c65
+        0061736d01000000015e1160027f7f017f60017f017f60017f017e60027e7e017e60017e017e60017c017f60017d017e
+        60027d7d017d60027c7e017c60027c7c017f60027f7f027f7f60037f7e7e017e60037f7f7f017f6000017f6000006001
+        7d017d60017c017c020c0104686f73740361646400000325240000010201000003010405060507080902010101010101
+        0b0c000d010e0101010f10100f0404017000060504010101030612027f0141000b7c0044000000000000f83f0b07ce02
+        22036669620003056669623634000405636f756e740005056469765f7300060572656d5f730007076469765f75363400
+        08046269747300090477696465000a057472756e63000b097472756e635f753634000c097472756e635f736174000d05
+        666c6f6174000e06646f75626c65000f07636f6d706172650010066d656d6f727900110467726f7700120462756c6b00
+        13046c6f61640014047469636b0015067377697463680016047061697200170673656c656374001808696e6469726563
+        74001904686f7374001a0a7461626c655f73697a65001b0e63616c6c735f66616c6c6261636b001c0b756e7265616368
+        61626c65001d0464656570001e0e66616c6c6261636b5f63616c6c73001f09636f756e74646f776e0020087375625f7a
+        65726f0021076d756c5f6f6e6500220b6469765f6e65675f6f6e6500230e70726f6d6f74655f64656d6f74650024090f
+        020041000b030102030041050b01200ad404240700200020016a0b0700200020016b0b1c002000410248047f20000520
+        0041016b1003200041026b10036a0b0b2901027e42012102024003402000450d01200120027c20022101210220004101
+        6b21000c000b0b20010b2101017f024003402000450d01200120006a2101200041016b21000c000b0b20010b07002000
+        20016d0b0700200020016f0b070020002001800b1d002000672000686a2000696a20004105777320004121766a2000c0
+        6a0b1800200042037e200042c1008685200042078a7c2000c47d0b05002000aa0b05002000af0b06002000fc030b1b00
+        200020019620002001979220009092200191922000200198940b160020009c2001baa02301a220009a99a12000b6bba3
+        0b190020002001632000200162410174722000200166410274720b1c00200020002d001041e4006a3b01202000290310
+        20002e0120ac7c0b0c00200040003f004110746a0b240041c00020004108fc0b0041c80041104108fc0a000041c00028
+        020041cc002802006a0b070020002802000b0b00230020006a240023000b1f00027f02400240024020000e020001020b
+        410a0c020b41140c010b411e0b0b150020004101020a41026a0b6c2000040141016a0b0b09002001200220001b0b0b00
+        2001200220001100000b0b0020002001100041016a0b0500fc10000b0700101b20006a0b0300000b0900200041016a10
+        1e0b0a00fc1000200010036a0b1800200045047f410005200041016b410511010041016a0b0b0a002000430000000093
+        0b0e00200044000000000000f03fa20b0e00200044000000000000f0bfa30b06002000bbb60b0b0e010041100b080102
+        0304050607080067046e616d650137070008686f73745f6164640103616464020373756203036669621b0a7461626c65
+        5f73697a651e04646565702009636f756e74646f776e0209010402010161020162040901000662696e61727907110200
+        07636f756e74657201057363616c65
         """,
     )
+
+/** `grow` returns the old size plus the new size shifted by this many bits. */
+private const val PAGE_SHIFT = 16
+
+/** A memory cap below one page, past the data segment of the fixture (bytes 16 to 23). */
+private const val SUB_PAGE_BYTES = 100
+
+private const val GAS = 1_000L
+
+/** testdata/aot-ping.wasm: "ping" recurses through element 0 of its exported table. */
+private val PING_MODULE: ByteArray =
+    hex(
+        """
+        0061736d0100000001060160017f017f03020100040401700001071002057461626c6501000470696e6700000a1a0118
+        00200045047f410005200041016b410011000041016a0b0b
+        """,
+    )
+
+/** testdata/aot-pong.wasm: puts a function that calls "ping" into ping's table. */
+private val PONG_MODULE: ByteArray =
+    hex(
+        """
+        0061736d0100000001060160017f017f021c020470696e670470696e6700000470696e67057461626c65017000010302
+        01000907010041000b01010a08010600200010000b0014046e616d65010d02000470696e670104706f6e67
+        """,
+    )
+
+/** NaNs with the quiet bit clear (the payload of float_exprs.wast), and the quiet bit with the exponent. */
+private const val SIGNALLING_NAN_F32 = 0x7FA0_0000
+private const val QUIET_NAN_F32 = 0x7FC0_0000
+private const val SIGNALLING_NAN_F64 = 0x7FF4_0000_0000_0000L
+private const val QUIET_NAN_F64 = 0x7FF8_0000_0000_0000L
+
+/**
+ * Deeper than [kwa.execution.MAX_NESTED_INVOCATIONS] and within the native stack budget. Every
+ * level passes through a callback and Kotlin frames, about 4 KiB of stack in the debug test build,
+ * so the 4 MiB budget holds about 500 levels of ping-pong (two callbacks a level) there.
+ */
+private const val DEEP_RECURSION = 300
+
+/** Far deeper than the native stack budget allows. */
+private const val ENDLESS_RECURSION = 100_000_000
 
 private const val HEX_RADIX = 16
 private const val HEX_DIGITS_PER_BYTE = 2
@@ -84,16 +122,19 @@ private fun hostImports(store: Store): ImportResolver {
 }
 
 /** An interpreted instance of the fixture. */
-private fun interpreted(): ModuleInstance {
+private fun interpreted(limits: StoreLimits = StoreLimits()): ModuleInstance {
     val module = decodeModule(AOT_MODULE).also { validateModule(it) }
-    val store = Store()
+    val store = Store(limits)
     return store.instantiate(module, hostImports(store))
 }
 
 /** An instance of the fixture made from its artifact, after a round trip through its bytes. */
-private fun native(artifact: ByteArray = ARTIFACT.bytes): ModuleInstance {
+private fun native(
+    artifact: ByteArray = ARTIFACT.bytes,
+    limits: StoreLimits = StoreLimits(),
+): ModuleInstance {
     val code = loadArtifact(artifact)
-    val store = Store()
+    val store = Store(limits)
     return store.instantiate(code.module, hostImports(store), code)
 }
 
@@ -197,6 +238,8 @@ private val CALLS: List<Pair<String, List<Value>>> =
         "host" to listOf(i32(2), i32(3)),
         "table_size" to emptyList(),
         "calls_fallback" to listOf(i32(1)),
+        "fallback_calls" to listOf(i32(10)),
+        "countdown" to listOf(i32(1_000)),
         "unreachable" to emptyList(),
         "deep" to listOf(i32(0)),
         // After the traps the instance must still work.
@@ -231,7 +274,8 @@ class AotTest {
         assertEquals(TrapKind.CallStackExhausted, outcome(compiled, "deep", listOf(i32(0))))
         assertEquals(TrapKind.IndirectCallTypeMismatch, outcome(compiled, "indirect", listOf(i32(2), i32(1), i32(1))))
         assertEquals(TrapKind.UninitializedElement, outcome(compiled, "indirect", listOf(i32(3), i32(1), i32(1))))
-        assertEquals(TrapKind.UndefinedElement, outcome(compiled, "indirect", listOf(i32(4), i32(1), i32(1))))
+        assertEquals(TrapKind.UninitializedElement, outcome(compiled, "indirect", listOf(i32(4), i32(1), i32(1))))
+        assertEquals(TrapKind.UndefinedElement, outcome(compiled, "indirect", listOf(i32(9), i32(1), i32(1))))
     }
 
     @Test
@@ -246,12 +290,77 @@ class AotTest {
     }
 
     @Test
+    fun aSignallingNanComesBackQuiet() {
+        val compiled = native()
+        val f32 = Value.F32(SIGNALLING_NAN_F32)
+        val f64 = Value.F64(SIGNALLING_NAN_F64)
+        for (name in listOf("sub_zero", "promote_demote")) {
+            val bits = (compiled.invoke(name, listOf(f32)).single() as Value.F32).bits
+            assertEquals(QUIET_NAN_F32, bits and QUIET_NAN_F32, name)
+        }
+        for (name in listOf("mul_one", "div_neg_one")) {
+            val bits = (compiled.invoke(name, listOf(f64)).single() as Value.F64).bits
+            assertEquals(QUIET_NAN_F64, bits and QUIET_NAN_F64, name)
+        }
+    }
+
+    @Test
+    fun indirectRecursionIsBoundedByTheStackNotByHostNesting() {
+        val compiled = native()
+        assertEquals(i32(DEEP_RECURSION), compiled.invoke("countdown", listOf(i32(DEEP_RECURSION))).single())
+        assertEquals(TrapKind.CallStackExhausted, outcome(compiled, "countdown", listOf(i32(ENDLESS_RECURSION))))
+        assertEquals(i32(1), compiled.invoke("countdown", listOf(i32(1))).single())
+    }
+
+    @Test
+    fun recursionAcrossInstancesSharesOneStackBudget() {
+        // Each instance's native code checks the stack; the limit must be the one set by the
+        // outermost native call of the store, or alternating instances would never hit it.
+        val ping = loadArtifact(compileArtifact(PING_MODULE).bytes)
+        val pong = loadArtifact(compileArtifact(PONG_MODULE).bytes)
+        val store = Store()
+        val first = store.instantiate(ping.module, precompiled = ping)
+        store.instantiate(pong.module, { _, name -> first.export(name) }, pong)
+        assertEquals(i32(DEEP_RECURSION), first.invoke("ping", listOf(i32(DEEP_RECURSION))).single())
+        assertEquals(TrapKind.CallStackExhausted, outcome(first, "ping", listOf(i32(ENDLESS_RECURSION))))
+        assertEquals(i32(2), first.invoke("ping", listOf(i32(2))).single())
+    }
+
+    @Test
+    fun theMemoryCapHoldsInNativeCode() {
+        // Two pages: the first grow by one succeeds, the next fails, in both engines.
+        val twoPages = StoreLimits(maxMemoryBytes = 2L * PAGE_SIZE)
+        val reference = interpreted(twoPages)
+        val compiled = native(limits = twoPages)
+        val growCalls = listOf(1, 1, 0).map { "grow" to listOf(i32(it)) } + ("load" to listOf(i32(2 * PAGE_SIZE - Int.SIZE_BYTES)))
+        for ((name, arguments) in growCalls) {
+            assertEquals(outcome(reference, name, arguments), outcome(compiled, name, arguments), "$name $arguments")
+        }
+        assertEquals(i32(2 + (2 shl PAGE_SHIFT)), compiled.invoke("grow", listOf(i32(0))).single())
+
+        // Below a page the memory has only the capped bytes, and native bounds checks see that.
+        val small = StoreLimits(maxMemoryBytes = SUB_PAGE_BYTES.toLong())
+        val tiny = native(limits = small)
+        assertEquals(i32(0), tiny.invoke("load", listOf(i32(SUB_PAGE_BYTES - Int.SIZE_BYTES))).single())
+        assertEquals(TrapKind.MemoryOutOfBounds, outcome(tiny, "load", listOf(i32(SUB_PAGE_BYTES - Int.SIZE_BYTES + 1))))
+        assertEquals(outcome(interpreted(small), "grow", listOf(i32(1))), outcome(tiny, "grow", listOf(i32(1))))
+    }
+
+    @Test
+    fun aStoreThatMetersGasRefusesNativeCode() {
+        val code = loadArtifact(ARTIFACT.bytes)
+        val store = Store(StoreLimits(gas = GAS))
+        val failure = assertFailsWith<IllegalArgumentException> { store.instantiate(code.module, hostImports(store), code) }
+        assertEquals("native code does not meter gas; a store with gas runs modules in the interpreter", failure.message)
+    }
+
+    @Test
     fun unsupportedFunctionsStayInTheInterpreter() {
         val module = decodeModule(AOT_MODULE)
         val imported = module.imports.size
-        val tableSize = module.exports.single { it.name == "table_size" }.index.toInt()
-        assertEquals(mapOf(tableSize to "table instructions"), ARTIFACT.fallbacks)
-        assertEquals((imported until module.functionSpace.size).filter { it != tableSize }, ARTIFACT.compiledFunctions)
+        val fallbacks = listOf("table_size", "fallback_calls").map { name -> module.exports.single { it.name == name }.index.toInt() }
+        assertEquals(fallbacks.associateWith { "table instructions" }, ARTIFACT.fallbacks)
+        assertEquals((imported until module.functionSpace.size).filter { it !in fallbacks }, ARTIFACT.compiledFunctions)
         assertEquals(ARTIFACT.compiledFunctions, loadArtifact(ARTIFACT.bytes).compiledFunctions)
     }
 
@@ -316,24 +425,6 @@ class AotTest {
     }
 
     @Test
-    fun theCacheKeepsOneLibraryPerArtifact() {
-        val directory = createScratchFile(scratchDirectory(AotOptions())).also(::removeFile) + ".cache"
-        val options = AotOptions(cacheDirectory = directory)
-        val first = loadArtifact(ARTIFACT.bytes, options)
-        val second = loadArtifact(ARTIFACT.bytes, options)
-        val store = Store()
-        for (code in listOf(first, second)) {
-            val instance = store.instantiate(code.module, hostImports(store), code)
-            assertEquals(listOf<Value>(i32(6765)), instance.invoke("fib", listOf(i32(20))))
-        }
-        val files = listDirectory(directory)
-        assertEquals(1, files.size, "$files")
-        assertTrue(files.single().startsWith("kwa-aot-"))
-        files.forEach { removeFile("$directory/$it") }
-        removeDirectory(directory)
-    }
-
-    @Test
     fun hostCallsCanReenterCompiledCode() {
         val code = loadArtifact(ARTIFACT.bytes)
         val store = Store()
@@ -354,19 +445,3 @@ class AotTest {
 private fun libraryLength(artifact: ByteArray): Int = decodeArtifact(artifact).library.size
 
 private fun ModuleInstance.memoryBytes(): List<Byte> = memories.first().bytes.toList()
-
-private fun listDirectory(path: String): List<String> {
-    val directory = opendir(path) ?: throw AssertionError("cannot open $path")
-    try {
-        return generateSequence { readdir(directory) }
-            .map { it.pointed.d_name.toKString() }
-            .filter { it != "." && it != ".." }
-            .toList()
-    } finally {
-        closedir(directory)
-    }
-}
-
-private fun removeDirectory(path: String) {
-    rmdir(path)
-}

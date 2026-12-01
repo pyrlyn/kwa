@@ -39,7 +39,7 @@ internal object ContextSlot {
     /** `i32 (ptr context, i32 type, i32 table, i32 element, ptr slots)`: `call_indirect`. */
     const val CALL_INDIRECT = 5
 
-    /** `i32 (ptr context, i32 delta)`: `memory.grow`; updates [MEMORY_BASE] and [MEMORY_SIZE]. */
+    /** `i32 (ptr context, i32 delta)`: `memory.grow`; updates [MEMORY_BASE], [MEMORY_SIZE] and [MEMORY_PAGES]. */
     const val MEMORY_GROW = 6
 
     /** The lowest stack address compiled code may reach; 0 outside of compiled code. */
@@ -51,8 +51,14 @@ internal object ContextSlot {
     /** A stable reference to the runtime's binding of the instance, for the callbacks. */
     const val SELF = 9
 
+    /**
+     * The size of memory 0 in pages, for `memory.size`. Not always [MEMORY_SIZE] / 64 KiB: under
+     * a memory cap below one page a one-page memory has fewer bytes (decision 0005).
+     */
+    const val MEMORY_PAGES = 10
+
     /** How many slots the context has. */
-    const val COUNT = 10
+    const val COUNT = 11
 }
 
 /** No trap. */

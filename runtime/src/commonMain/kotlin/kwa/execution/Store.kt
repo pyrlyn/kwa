@@ -64,6 +64,13 @@ public class Store(
     /** How many host calls are currently re-entering the engine, to bound host-to-guest recursion. */
     internal var nesting = 0
 
+    /**
+     * While native code runs: the lowest native stack address compiled code of any instance in
+     * this store may reach; 0 otherwise. Set by the outermost native call, so that recursion
+     * through other instances' native code is bounded by the same budget (see docs/aot.md).
+     */
+    internal var nativeStackLimit: Long = 0
+
     internal fun register(function: FunctionInstance): FunctionInstance {
         check(function.address < 0) { "the function belongs to a store already" }
         function.address = functions.size
@@ -184,6 +191,20 @@ public class Store(
                     nesting--
                 }
             }
+        }
+
+    /**
+     * A call made by native code, through its callbacks: like [call], but not counted as a host
+     * re-entering the engine. Native recursion is bounded by the stack check of the compiled code
+     * instead, which every round trip through native code passes.
+     */
+    internal fun callFromNative(
+        function: FunctionInstance,
+        arguments: LongArray,
+    ): LongArray =
+        when (function) {
+            is HostFunction -> callHost(function, arguments)
+            is WasmFunction -> function.native?.call(arguments) ?: Interpreter(this).run(function, arguments)
         }
 
     internal fun callHost(

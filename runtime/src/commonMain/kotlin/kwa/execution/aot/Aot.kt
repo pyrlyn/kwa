@@ -13,18 +13,11 @@ public const val DEFAULT_STACK_BUDGET_BYTES: Long = 4L shl 20
  * of compiling and loading (each is deleted at once); null means `TMPDIR`, or `/tmp`.
  * [stackBudgetBytes] bounds the native stack compiled code may use; the thread that runs it must
  * have that much free stack.
- *
- * [cacheDirectory] keeps the native library of every loaded artifact, named by its SHA-256, so
- * that the next load of the same artifact opens the same file; null means the `KWA_AOT_CACHE`
- * environment variable, or no cache (each load writes a scratch file and deletes it again). On
- * macOS the first load of a new library file costs tens of milliseconds for the code-signature
- * check, so a cache pays off for artifacts that are run repeatedly.
  */
 public class AotOptions(
     public val compiler: String? = null,
     public val scratchDirectory: String? = null,
     public val stackBudgetBytes: Long = DEFAULT_STACK_BUDGET_BYTES,
-    public val cacheDirectory: String? = null,
 )
 
 /** The result of [compileArtifact]: the artifact, and which functions it does and does not cover. */

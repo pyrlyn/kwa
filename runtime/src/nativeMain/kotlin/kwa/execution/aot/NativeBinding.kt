@@ -71,6 +71,8 @@ internal class NativeBinding(
             // A pinned array needs an element to take the address of.
             val argumentSlots = if (arguments.isEmpty()) LongArray(1) else arguments
             val results = LongArray(maxOf(resultCount, 1))
+            // Inside native code of another instance of the store, its stack limit applies here too.
+            if (context[ContextSlot.STACK_LIMIT] == 0L) context[ContextSlot.STACK_LIMIT] = instance.store.nativeStackLimit
             val argumentPin = argumentSlots.pin()
             val resultPin = results.pin()
             try {
@@ -151,6 +153,7 @@ internal class NativeBinding(
         if (memory == null) {
             context[ContextSlot.MEMORY_BASE] = 0
             context[ContextSlot.MEMORY_SIZE] = 0
+            context[ContextSlot.MEMORY_PAGES] = 0
             return
         }
         val bytes = memory.bytes
@@ -165,6 +168,7 @@ internal class NativeBinding(
             }
         }
         context[ContextSlot.MEMORY_SIZE] = bytes.size.toLong()
+        context[ContextSlot.MEMORY_PAGES] = memory.pages.toLong()
     }
 
     /**
@@ -173,6 +177,9 @@ internal class NativeBinding(
      */
     fun callout(action: () -> Unit): Int {
         syncOut()
+        val store = instance.store
+        val outerLimit = store.nativeStackLimit
+        if (outerLimit == 0L) store.nativeStackLimit = context[ContextSlot.STACK_LIMIT]
         return try {
             action()
             syncIn()
@@ -182,6 +189,8 @@ internal class NativeBinding(
             failure = thrown
             context[ContextSlot.TRAP] = TRAP_FOREIGN
             CALLBACK_TRAPPED
+        } finally {
+            store.nativeStackLimit = outerLimit
         }
     }
 }
@@ -198,7 +207,7 @@ private fun callFunction(
     return binding.callout {
         val callee = binding.instance.functions[function]
         val arguments = LongArray(callee.type.parameters.size) { slots!![it] }
-        val results = binding.instance.store.call(callee, arguments)
+        val results = binding.instance.store.callFromNative(callee, arguments)
         for (at in results.indices) slots!![at] = results[at]
     }
 }
@@ -221,7 +230,7 @@ private fun callIndirect(
         val callee = instance.store.functions[reference.toInt()]
         if (callee.type != expected) throw Trap(TrapKind.IndirectCallTypeMismatch)
         val arguments = LongArray(expected.parameters.size) { slots!![it] }
-        val results = instance.store.call(callee, arguments)
+        val results = instance.store.callFromNative(callee, arguments)
         for (at in results.indices) slots!![at] = results[at]
     }
 }

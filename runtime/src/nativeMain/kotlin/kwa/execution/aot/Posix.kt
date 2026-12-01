@@ -7,8 +7,6 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
-import platform.posix.F_OK
-import platform.posix.access
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fclose
@@ -16,9 +14,7 @@ import platform.posix.fopen
 import platform.posix.fread
 import platform.posix.fwrite
 import platform.posix.getenv
-import platform.posix.mkdir
 import platform.posix.mkstemp
-import platform.posix.rename
 import platform.posix.strerror
 import platform.posix.system
 import platform.posix.unlink
@@ -109,21 +105,3 @@ internal fun runProgram(
     return if (status and SIGNAL_MASK == 0) (status shr EXIT_SHIFT) and EXIT_MASK else ABNORMAL_EXIT
 }
 
-internal fun fileExists(path: String): Boolean = access(path, F_OK) == 0
-
-/** The permissions of a cache directory: only its owner may read, write or enter it. */
-private const val PRIVATE_DIRECTORY: UInt = 0x1C0u
-
-/** Creates [path] unless it exists (its parent must); an existing directory is fine. */
-internal fun makeDirectory(path: String) {
-    if (mkdir(path, PRIVATE_DIRECTORY.convert()) != 0 && !fileExists(path)) {
-        throw AotException(AotError.Load, "cannot create $path: ${lastError()}")
-    }
-}
-
-internal fun renameFile(
-    from: String,
-    to: String,
-) {
-    if (rename(from, to) != 0) throw AotException(AotError.Load, "cannot rename $from to $to: ${lastError()}")
-}

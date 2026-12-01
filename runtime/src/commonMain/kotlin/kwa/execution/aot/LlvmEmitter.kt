@@ -142,9 +142,6 @@ private const val TBAA_GLOBALS = "!tbaa !7"
 /** A trap check is taken about once in this many times, as far as LLVM's block layout is concerned. */
 private const val TRAP_WEIGHT_RATIO = 1_048_575
 
-/** log2 of the page size: `memory.size` is the byte size shifted right by this. */
-private const val PAGE_SIZE_LOG2 = 16
-
 private const val I32_BITS = 32
 private const val I64_BITS = 64
 private const val I8_BITS = 8
@@ -174,13 +171,21 @@ private val DECLARATIONS =
                 "declare $t @llvm.$it.$s($t)\n"
             } +
                 listOf("minimum", "maximum", "copysign").joinToString("") { "declare $t @llvm.$it.$s($t, $t)\n" } +
+                listOf("fadd", "fsub", "fmul", "fdiv").joinToString("") {
+                    "declare $t @llvm.experimental.constrained.$it.$s($t, $t, metadata, metadata)\n"
+                } +
+                "declare $t @llvm.experimental.constrained.sqrt.$s($t, metadata, metadata)\n" +
                 listOf("i32", "i64").joinToString("") {
                     "declare $it @llvm.fptosi.sat.$it.$s($t)\ndeclare $it @llvm.fptoui.sat.$it.$s($t)\n"
                 }
         } +
         """
 
-        attributes #0 = { nounwind }
+        declare double @llvm.experimental.constrained.fpext.f64.f32(float, metadata)
+        declare float @llvm.experimental.constrained.fptrunc.f32.f64(double, metadata, metadata)
+
+        attributes #0 = { nounwind strictfp }
+        attributes #1 = { strictfp }
         !0 = !{!"branch_weights", i32 1, i32 $TRAP_WEIGHT_RATIO}
         !1 = !{!"kwa"}
         !2 = !{!"context", !1, i64 0}
@@ -660,8 +665,8 @@ private class FunctionEmitter(
             }
 
             Instruction.MemorySize -> {
-                val size = loadContext(ContextSlot.MEMORY_SIZE, "i64")
-                push(ValueType.I32, value("trunc i64 ${value("lshr i64 $size, $PAGE_SIZE_LOG2")} to i32"))
+                val pages = loadContext(ContextSlot.MEMORY_PAGES, "i64")
+                push(ValueType.I32, value("trunc i64 $pages to i32"))
             }
 
             Instruction.MemoryGrow -> {
@@ -930,6 +935,26 @@ private class FunctionEmitter(
         return value("call ${type.llvm} @llvm.$name.$suffix($list$extra)")
     }
 
+    /**
+     * A float operation as a constrained intrinsic with strict exception semantics. LLVM's plain
+     * `fsub x, 0.0`, `fmul x, 1.0`, `fdiv x, -1.0` or `fptrunc (fpext x)` may be folded to `x`
+     * (or `fneg x`), which passes a signalling NaN through unchanged; Wasm requires the result to
+     * be a quiet (arithmetic) NaN. With strict exceptions LLVM must keep the operation, since it
+     * would raise the invalid-operation flag. A [rounding] operation also names the rounding mode.
+     */
+    private fun strict(
+        name: String,
+        result: ValueType,
+        operand: ValueType,
+        vararg operands: Operand,
+        rounding: Boolean = true,
+    ): String {
+        val list = operands.joinToString(", ") { "${operand.llvm} ${it.ref}" }
+        val suffix = if (result == operand) result.intrinsicSuffix else "${result.intrinsicSuffix}.${operand.intrinsicSuffix}"
+        val mode = if (rounding) "metadata !\"round.tonearest\", " else ""
+        return value("call ${result.llvm} @llvm.experimental.constrained.$name.$suffix($list, ${mode}metadata !\"fpexcept.strict\") #1")
+    }
+
     private fun unary(
         result: ValueType,
         compute: (Operand) -> String,
@@ -1088,11 +1113,11 @@ private class FunctionEmitter(
             NumericOp.F32Floor, NumericOp.F64Floor -> unary(op.result) { intrinsic("floor", op.operand, it) }
             NumericOp.F32Trunc, NumericOp.F64Trunc -> unary(op.result) { intrinsic("trunc", op.operand, it) }
             NumericOp.F32Nearest, NumericOp.F64Nearest -> unary(op.result) { intrinsic("roundeven", op.operand, it) }
-            NumericOp.F32Sqrt, NumericOp.F64Sqrt -> unary(op.result) { intrinsic("sqrt", op.operand, it) }
-            NumericOp.F32Add, NumericOp.F64Add -> arithmetic("fadd", op)
-            NumericOp.F32Sub, NumericOp.F64Sub -> arithmetic("fsub", op)
-            NumericOp.F32Mul, NumericOp.F64Mul -> arithmetic("fmul", op)
-            NumericOp.F32Div, NumericOp.F64Div -> arithmetic("fdiv", op)
+            NumericOp.F32Sqrt, NumericOp.F64Sqrt -> unary(op.result) { strict("sqrt", op.result, op.operand, it) }
+            NumericOp.F32Add, NumericOp.F64Add -> binary(op.result) { a, b -> strict("fadd", op.result, op.operand, a, b) }
+            NumericOp.F32Sub, NumericOp.F64Sub -> binary(op.result) { a, b -> strict("fsub", op.result, op.operand, a, b) }
+            NumericOp.F32Mul, NumericOp.F64Mul -> binary(op.result) { a, b -> strict("fmul", op.result, op.operand, a, b) }
+            NumericOp.F32Div, NumericOp.F64Div -> binary(op.result) { a, b -> strict("fdiv", op.result, op.operand, a, b) }
             NumericOp.F32Min, NumericOp.F64Min -> binary(op.result) { a, b -> intrinsic("minimum", op.operand, a, b) }
             NumericOp.F32Max, NumericOp.F64Max -> binary(op.result) { a, b -> intrinsic("maximum", op.operand, a, b) }
             NumericOp.F32Copysign, NumericOp.F64Copysign ->
@@ -1108,8 +1133,8 @@ private class FunctionEmitter(
                 cast("sitofp", op)
             NumericOp.F32ConvertI32U, NumericOp.F32ConvertI64U, NumericOp.F64ConvertI32U, NumericOp.F64ConvertI64U ->
                 cast("uitofp", op)
-            NumericOp.F32DemoteF64 -> cast("fptrunc", op)
-            NumericOp.F64PromoteF32 -> cast("fpext", op)
+            NumericOp.F32DemoteF64 -> unary(op.result) { strict("fptrunc", op.result, op.operand, it) }
+            NumericOp.F64PromoteF32 -> unary(op.result) { strict("fpext", op.result, op.operand, it, rounding = false) }
             NumericOp.I32ReinterpretF32, NumericOp.I64ReinterpretF64, NumericOp.F32ReinterpretI32,
             NumericOp.F64ReinterpretI64,
             -> cast("bitcast", op)
