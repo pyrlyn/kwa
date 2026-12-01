@@ -99,6 +99,9 @@ public enum class TrapKind(
     /** A memory or a table larger than this implementation can allocate. */
     ResourceLimit("resource limit exceeded"),
 
+    /** The store's gas ran out ([StoreLimits.gas]). */
+    OutOfGas("out of gas"),
+
     /** A host function threw something other than a [Trap]. */
     HostFunction("host function failed"),
 }

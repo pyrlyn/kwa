@@ -209,8 +209,86 @@ internal const val OP_BR_I32_COMPARE = OP_I64_COMPARE + COMPARISONS
 /** `r-first r-second target`: compare and branch when true, i64. */
 internal const val OP_BR_I64_COMPARE = OP_BR_I32_COMPARE + COMPARISONS
 
+/** End of the register-register compare-and-branch forms. */
+internal const val OP_BR_COMPARE_END = OP_BR_I64_COMPARE + COMPARISONS
+
+// Constant operand variants (decision 0005): the same operations with the second operand an
+// immediate in the code instead of a register, as wasm3 has for its "constant" operand forms. An
+// i64 immediate is 32 bits, sign-extended; a larger constant keeps the register form.
+
+/** `r-destination r-source immediate`: the binary operators of [IMMEDIATE_BINARY] with an immediate. */
+internal const val OP_FIRST_IMMEDIATE_BINARY = OP_BR_COMPARE_END
+
+/** The binary operators with an immediate variant, from [OP_FIRST_IMMEDIATE_BINARY] on; add and sub use `add_imm`. */
+internal val IMMEDIATE_BINARY: List<NumericOp> =
+    listOf(
+        NumericOp.I32Mul,
+        NumericOp.I32And,
+        NumericOp.I32Or,
+        NumericOp.I32Xor,
+        NumericOp.I32Shl,
+        NumericOp.I32ShrS,
+        NumericOp.I32ShrU,
+        NumericOp.I64Mul,
+        NumericOp.I64And,
+        NumericOp.I64Or,
+        NumericOp.I64Xor,
+        NumericOp.I64Shl,
+        NumericOp.I64ShrS,
+        NumericOp.I64ShrU,
+    )
+
+internal const val OP_I32_MUL_IMM = OP_FIRST_IMMEDIATE_BINARY
+internal const val OP_I32_AND_IMM = OP_I32_MUL_IMM + 1
+internal const val OP_I32_OR_IMM = OP_I32_AND_IMM + 1
+internal const val OP_I32_XOR_IMM = OP_I32_OR_IMM + 1
+internal const val OP_I32_SHL_IMM = OP_I32_XOR_IMM + 1
+internal const val OP_I32_SHR_S_IMM = OP_I32_SHL_IMM + 1
+internal const val OP_I32_SHR_U_IMM = OP_I32_SHR_S_IMM + 1
+internal const val OP_I64_MUL_IMM = OP_I32_SHR_U_IMM + 1
+internal const val OP_I64_AND_IMM = OP_I64_MUL_IMM + 1
+internal const val OP_I64_OR_IMM = OP_I64_AND_IMM + 1
+internal const val OP_I64_XOR_IMM = OP_I64_OR_IMM + 1
+internal const val OP_I64_SHL_IMM = OP_I64_XOR_IMM + 1
+internal const val OP_I64_SHR_S_IMM = OP_I64_SHL_IMM + 1
+internal const val OP_I64_SHR_U_IMM = OP_I64_SHR_S_IMM + 1
+
+/** `r-destination r-source immediate`: the i32 comparisons with an immediate. */
+internal const val OP_I32_COMPARE_IMM = OP_I64_SHR_U_IMM + 1
+
+/** `r-destination r-source immediate`: the i64 comparisons with an immediate. */
+internal const val OP_I64_COMPARE_IMM = OP_I32_COMPARE_IMM + COMPARISONS
+
+/** `r-source immediate target`: compare with an immediate and branch when true, i32. */
+internal const val OP_BR_I32_COMPARE_IMM = OP_I64_COMPARE_IMM + COMPARISONS
+
+/** `r-source immediate target`: compare with an immediate and branch when true, i64. */
+internal const val OP_BR_I64_COMPARE_IMM = OP_BR_I32_COMPARE_IMM + COMPARISONS
+
+/** `r-address immediate offset`: stores a constant. */
+internal const val OP_I32_STORE_IMM = OP_BR_I64_COMPARE_IMM + COMPARISONS
+internal const val OP_I64_STORE_IMM = OP_I32_STORE_IMM + 1
+
+/** `amount`: charges gas for the straight-line code that follows; only in metered code (decision 0005). */
+internal const val OP_GAS = OP_I64_STORE_IMM + 1
+
 /** One past the last opcode. */
-internal const val OPCODE_COUNT = OP_BR_I64_COMPARE + COMPARISONS
+internal const val OPCODE_COUNT = OP_GAS + 1
+
+/** The comparison that holds for `(b, a)` exactly when comparison `c` holds for `(a, b)`. */
+internal val SWAPPED_COMPARISON: IntArray =
+    IntArray(COMPARISONS).also {
+        it[COMPARE_EQ] = COMPARE_EQ
+        it[COMPARE_NE] = COMPARE_NE
+        it[COMPARE_LT_S] = COMPARE_GT_S
+        it[COMPARE_GT_S] = COMPARE_LT_S
+        it[COMPARE_LT_U] = COMPARE_GT_U
+        it[COMPARE_GT_U] = COMPARE_LT_U
+        it[COMPARE_LE_S] = COMPARE_GE_S
+        it[COMPARE_GE_S] = COMPARE_LE_S
+        it[COMPARE_LE_U] = COMPARE_GE_U
+        it[COMPARE_GE_U] = COMPARE_LE_U
+    }
 
 // Comparison numbers, offsets from the first comparison of a type.
 internal const val COMPARE_EQ = 0
@@ -247,10 +325,6 @@ internal fun comparisonOf(op: NumericOp): Int =
         else -> -1
     }
 
-/** Whether [op] is a conditional branch: one of the `OP_BR_*` opcodes that may fall through. */
-internal fun isConditionalBranch(op: Int): Boolean =
-    op in OP_BR_NEZ..OP_BR_I64_EQZ || op in OP_BR_I32_COMPARE until OPCODE_COUNT
-
 /** The conditional branch taken exactly when [op] is not. */
 internal fun negatedBranch(op: Int): Int =
     when (op) {
@@ -259,7 +333,9 @@ internal fun negatedBranch(op: Int): Int =
         OP_BR_I64_NEZ -> OP_BR_I64_EQZ
         OP_BR_I64_EQZ -> OP_BR_I64_NEZ
         in OP_BR_I32_COMPARE until OP_BR_I64_COMPARE -> OP_BR_I32_COMPARE + NEGATED_COMPARISON[op - OP_BR_I32_COMPARE]
-        in OP_BR_I64_COMPARE until OPCODE_COUNT -> OP_BR_I64_COMPARE + NEGATED_COMPARISON[op - OP_BR_I64_COMPARE]
+        in OP_BR_I64_COMPARE until OP_BR_COMPARE_END -> OP_BR_I64_COMPARE + NEGATED_COMPARISON[op - OP_BR_I64_COMPARE]
+        in OP_BR_I32_COMPARE_IMM until OP_BR_I64_COMPARE_IMM -> OP_BR_I32_COMPARE_IMM + NEGATED_COMPARISON[op - OP_BR_I32_COMPARE_IMM]
+        in OP_BR_I64_COMPARE_IMM until OP_I32_STORE_IMM -> OP_BR_I64_COMPARE_IMM + NEGATED_COMPARISON[op - OP_BR_I64_COMPARE_IMM]
         else -> throw IllegalArgumentException("not a conditional branch: $op")
     }
 
@@ -269,7 +345,7 @@ private val COMPARISON_NAMES = listOf("eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u"
 internal fun operandCount(op: Int): Int =
     when (op) {
         OP_UNREACHABLE, OP_RETURN -> 0
-        OP_BR, OP_RETURN_ONE, OP_REF_NULL, OP_ELEM_DROP, OP_MEMORY_SIZE, OP_DATA_DROP -> 1
+        OP_BR, OP_RETURN_ONE, OP_REF_NULL, OP_ELEM_DROP, OP_MEMORY_SIZE, OP_DATA_DROP, OP_GAS -> 1
         OP_BR_NEZ, OP_BR_EQZ, OP_BR_I64_NEZ, OP_BR_I64_EQZ, OP_RETURN_MANY, OP_CALL, OP_MOVE, OP_CONST,
         OP_GLOBAL_GET, OP_GLOBAL_SET, OP_REF_IS_NULL, OP_REF_FUNC, OP_TABLE_SIZE, OP_MEMORY_GROW,
         OP_I32_EQZ, OP_I64_EQZ, OP_I32_WRAP_I64, OP_I64_EXTEND_I32_S, OP_I64_EXTEND_I32_U,
@@ -279,7 +355,7 @@ internal fun operandCount(op: Int): Int =
         -> 3
         OP_CALL_INDIRECT, OP_SELECT, OP_TABLE_GROW, OP_TABLE_FILL, OP_MEMORY_INIT, OP_LOAD, OP_STORE, OP_BINARY -> 4
         OP_TABLE_COPY, OP_TABLE_INIT -> 5
-        in OP_FIRST_SPECIALIZED_BINARY until OPCODE_COUNT -> 3
+        in OP_FIRST_SPECIALIZED_BINARY until OP_GAS -> 3
         else -> throw IllegalArgumentException("unknown opcode $op")
     }
 
@@ -341,7 +417,15 @@ internal fun opcodeName(op: Int): String =
         in OP_I32_COMPARE until OP_I64_COMPARE -> "i32." + COMPARISON_NAMES[op - OP_I32_COMPARE]
         in OP_I64_COMPARE until OP_BR_I32_COMPARE -> "i64." + COMPARISON_NAMES[op - OP_I64_COMPARE]
         in OP_BR_I32_COMPARE until OP_BR_I64_COMPARE -> "br_i32_" + COMPARISON_NAMES[op - OP_BR_I32_COMPARE]
-        in OP_BR_I64_COMPARE until OPCODE_COUNT -> "br_i64_" + COMPARISON_NAMES[op - OP_BR_I64_COMPARE]
+        in OP_BR_I64_COMPARE until OP_BR_COMPARE_END -> "br_i64_" + COMPARISON_NAMES[op - OP_BR_I64_COMPARE]
+        in OP_FIRST_IMMEDIATE_BINARY until OP_I32_COMPARE_IMM -> IMMEDIATE_BINARY[op - OP_FIRST_IMMEDIATE_BINARY].mnemonic + "_imm"
+        in OP_I32_COMPARE_IMM until OP_I64_COMPARE_IMM -> "i32." + COMPARISON_NAMES[op - OP_I32_COMPARE_IMM] + "_imm"
+        in OP_I64_COMPARE_IMM until OP_BR_I32_COMPARE_IMM -> "i64." + COMPARISON_NAMES[op - OP_I64_COMPARE_IMM] + "_imm"
+        in OP_BR_I32_COMPARE_IMM until OP_BR_I64_COMPARE_IMM -> "br_i32_" + COMPARISON_NAMES[op - OP_BR_I32_COMPARE_IMM] + "_imm"
+        in OP_BR_I64_COMPARE_IMM until OP_I32_STORE_IMM -> "br_i64_" + COMPARISON_NAMES[op - OP_BR_I64_COMPARE_IMM] + "_imm"
+        OP_I32_STORE_IMM -> "i32.store_imm"
+        OP_I64_STORE_IMM -> "i64.store_imm"
+        OP_GAS -> "gas"
         else -> "unknown($op)"
     }
 

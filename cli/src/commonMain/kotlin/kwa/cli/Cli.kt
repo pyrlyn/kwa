@@ -33,9 +33,11 @@ internal val USAGE =
     Commands:
       inspect <file.wasm>       Decode a module and print its exports, one per line.
       validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
-      run <file.wasm> <export> [argument...]
+      run [--gas <n>] [--max-memory <bytes>] <file.wasm> <export> [argument...]
                                 Instantiate a module and call an exported function with
                                 the given numbers; print each result on its own line.
+                                --gas allows n Wasm instructions, then traps; --max-memory
+                                caps each linear memory.
       script <file>             Run a test script written by scripts/spec.py.
       help                      Print this text.
 
@@ -71,8 +73,16 @@ internal fun runCli(
         }
         command == COMMAND_INSPECT && operands.size == 1 -> inspect(operands.single(), io)
         command == COMMAND_VALIDATE && operands.isNotEmpty() -> validate(operands, io)
-        command == COMMAND_RUN && operands.size >= RUN_FIXED_OPERANDS ->
-            runExport(operands[0], operands[1], operands.drop(RUN_FIXED_OPERANDS), io)
+        command == COMMAND_RUN -> {
+            val options = parseRunOptions(operands)
+            if (options == null || options.rest.size < RUN_FIXED_OPERANDS) {
+                io.err(USAGE)
+                EXIT_USAGE
+            } else {
+                val rest = options.rest
+                runExport(rest[0], rest[1], rest.drop(RUN_FIXED_OPERANDS), io, options.limits)
+            }
+        }
         command == COMMAND_SCRIPT && operands.size == 1 -> runScript(operands.single(), io)
         else -> {
             io.err(USAGE)

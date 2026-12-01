@@ -8,6 +8,7 @@ import kwa.module.LoadOp
 import kwa.module.Module
 import kwa.module.NumericOp
 import kwa.module.StoreOp
+import kwa.module.ValueType
 
 /**
  * The most constants of one function that live in registers of their own. They are copied into
@@ -37,7 +38,29 @@ internal fun compileFunction(
     module: Module,
     type: FunctionType,
     body: FunctionBody,
-): CompiledFunction = FunctionCompiler(module, type, body).compile()
+    metered: Boolean = false,
+): CompiledFunction = FunctionCompiler(module, type, body, metered).compile()
+
+/** Shift amounts use only their low 5 bits for i32. */
+private const val I32_SHIFT_MASK = 31
+
+/** Shift amounts use only their low 6 bits for i64. */
+private const val I64_SHIFT_MASK = 63
+
+/** The binary operators whose operands can swap places. */
+private val COMMUTATIVE =
+    setOf(
+        NumericOp.I32Add,
+        NumericOp.I32Mul,
+        NumericOp.I32And,
+        NumericOp.I32Or,
+        NumericOp.I32Xor,
+        NumericOp.I64Add,
+        NumericOp.I64Mul,
+        NumericOp.I64And,
+        NumericOp.I64Or,
+        NumericOp.I64Xor,
+    )
 
 private const val NONE = -1
 
@@ -81,8 +104,16 @@ private class FunctionCompiler(
     private val module: Module,
     private val type: FunctionType,
     private val body: FunctionBody,
+    /** Whether to charge gas: then every straight-line run of code starts with `gas` (decision 0005). */
+    private val metered: Boolean,
 ) {
     private var code = IntArray(INITIAL_CODE_SIZE)
+
+    /** Where the amount of the open run's `gas` is, or [NONE]. */
+    private var gasAt = NONE
+
+    /** How many Wasm instructions the open run has so far. */
+    private var gasCount = 0
     private var size = 0
     private val pool = ArrayList<Long>()
     private val poolIndex = HashMap<Long, Int>()
@@ -125,6 +156,7 @@ private class FunctionCompiler(
 
     fun compile(): CompiledFunction {
         frames += ControlFrame(FrameKind.FUNCTION, 0, 0, type.results.size, NONE)
+        startRun()
         val instructions = body.instructions
         var index = 0
         while (index < instructions.size) {
@@ -135,6 +167,7 @@ private class FunctionCompiler(
                 skip(instruction)
                 continue
             }
+            gasCount++
             if (instruction is Instruction.Numeric && index < instructions.size && fuseCondition(instruction.op, instructions[index])) {
                 index++
                 continue
@@ -142,7 +175,11 @@ private class FunctionCompiler(
             compile(instruction, fusable)
         }
         // The function's own `end`, which the decoder does not list.
-        if (!unreachable) emitReturn()
+        if (!unreachable) {
+            gasCount++
+            emitReturn()
+        }
+        closeRun()
 
         val locals = body.locals.flatMap { group -> List(group.count.toInt()) { group.type } }
         val frameInit = LongArray(locals.size + constantValues.size)
@@ -193,6 +230,26 @@ private class FunctionCompiler(
     }
 
     /** Emits [op] with the destination register of a new top value, and records it for `local.set`. */
+    /**
+     * Starts a straight-line run of code and returns where it starts, the place for a label there.
+     * Unmetered code has no runs and starts at the current position. A run with nothing in it yet
+     * is kept, so labels in a row share one `gas`.
+     */
+    private fun startRun(): Int {
+        if (!metered) return size
+        if (gasAt != NONE && gasAt == size - 1 && gasCount == 0) return gasAt - 1
+        closeRun()
+        emit(OP_GAS, 0)
+        gasAt = size - 1
+        gasCount = 0
+        return gasAt - 1
+    }
+
+    /** Writes the open run's instruction count into its `gas`. */
+    private fun closeRun() {
+        if (gasAt != NONE) code[gasAt] = gasCount
+    }
+
     private fun emitProducer(op: Int) {
         emit(op)
         val destination = push(slot(height))
@@ -349,12 +406,14 @@ private class FunctionCompiler(
         val frame = label(depth)
         if (frame.kind != FrameKind.FUNCTION && !needsTransfer(frame.branchArity, frame.height)) {
             target(frame, emitConditional(op, first, second))
+            startRun()
             return
         }
         // Values to move first: skip over the moves and the branch when the condition fails.
         val skip = emitConditional(negatedBranch(op), first, second)
         emitBranch(frame)
         code[skip] = size
+        startRun()
     }
 
     /** `if`: opens the block and skips to its `else` (or `end`) unless condition [op] holds. */
@@ -369,6 +428,7 @@ private class FunctionCompiler(
         val frame = ControlFrame(FrameKind.IF, height - parameters, parameters, results, NONE)
         frame.elsePatch = emitConditional(negatedBranch(op), first, second)
         frames += frame
+        startRun()
     }
 
     /**
@@ -387,9 +447,29 @@ private class FunctionCompiler(
         when {
             comparison >= 0 -> {
                 val i64 = op.ordinal >= NumericOp.I64Eq.ordinal
-                branch = (if (i64) OP_BR_I64_COMPARE else OP_BR_I32_COMPARE) + comparison
-                second = pop()
-                first = pop()
+                val right = pop()
+                val left = pop()
+                val rightImmediate = immediateOf(right, i64)
+                val leftImmediate = immediateOf(left, i64)
+                when {
+                    rightImmediate != null -> {
+                        branch = (if (i64) OP_BR_I64_COMPARE_IMM else OP_BR_I32_COMPARE_IMM) + comparison
+                        first = left
+                        second = rightImmediate
+                    }
+
+                    leftImmediate != null -> {
+                        branch = (if (i64) OP_BR_I64_COMPARE_IMM else OP_BR_I32_COMPARE_IMM) + SWAPPED_COMPARISON[comparison]
+                        first = right
+                        second = leftImmediate
+                    }
+
+                    else -> {
+                        branch = (if (i64) OP_BR_I64_COMPARE else OP_BR_I32_COMPARE) + comparison
+                        first = left
+                        second = right
+                    }
+                }
             }
 
             op == NumericOp.I32Eqz -> {
@@ -406,6 +486,8 @@ private class FunctionCompiler(
                 return false
             }
         }
+        // The fused `br_if` or `if` is a Wasm instruction of the run too.
+        gasCount++
         when (next) {
             is Instruction.BrIf -> branchIf(next.label.toInt(), branch, first, second)
             is Instruction.If -> openIf(next.type, branch, first, second)
@@ -441,7 +523,9 @@ private class FunctionCompiler(
             frame.patches += size
             emit(UNRESOLVED)
         }
-        code[frame.elsePatch] = size
+        // startRun may grow (replace) the code array, so it must run before the write.
+        val label = startRun()
+        code[frame.elsePatch] = label
         frame.elsePatch = NONE
         resetTo(frame.height, frame.height + frame.parameters)
         unreachable = false
@@ -450,8 +534,10 @@ private class FunctionCompiler(
     private fun compileEnd() {
         val frame = frames.removeAt(frames.lastIndex)
         if (!unreachable) emitTransfer(frame.results, frame.height)
-        if (frame.elsePatch != NONE) code[frame.elsePatch] = size
-        for (at in frame.patches) code[at] = size
+        // Only a label that branches reach starts a run; straight fall-through continues one.
+        val label = if (frame.elsePatch != NONE || frame.patches.isNotEmpty()) startRun() else size
+        if (frame.elsePatch != NONE) code[frame.elsePatch] = label
+        for (at in frame.patches) code[at] = label
         resetTo(frame.height, frame.height + frame.results)
         unreachable = false
     }
@@ -481,7 +567,7 @@ private class FunctionCompiler(
             is Instruction.Loop -> {
                 val (parameters, results) = arity(instruction.type)
                 materializeAll()
-                frames += ControlFrame(FrameKind.LOOP, height - parameters, parameters, results, size)
+                frames += ControlFrame(FrameKind.LOOP, height - parameters, parameters, results, startRun())
             }
 
             is Instruction.If -> {
@@ -756,6 +842,13 @@ private class FunctionCompiler(
     ) {
         val value = pop()
         val address = pop()
+        if (op == StoreOp.I32Store || op == StoreOp.I64Store) {
+            val immediate = immediateOf(value, op == StoreOp.I64Store)
+            if (immediate != null) {
+                emit(if (op == StoreOp.I32Store) OP_I32_STORE_IMM else OP_I64_STORE_IMM, address, immediate, offset)
+                return
+            }
+        }
         when (op) {
             StoreOp.I32Store -> emit(OP_I32_STORE, address, value, offset)
             StoreOp.I64Store -> emit(OP_I64_STORE, address, value, offset)
@@ -789,8 +882,13 @@ private class FunctionCompiler(
             }
             return
         }
-        val second = pop()
-        val first = pop()
+        var second = pop()
+        var first = pop()
+        if (op in COMMUTATIVE && isConstant(first) && !isConstant(second)) {
+            val swapped = first
+            first = second
+            second = swapped
+        }
         val immediate = immediateAddend(op, second)
         if (immediate != null) {
             emitProducer(if (op == NumericOp.I32Add || op == NumericOp.I32Sub) OP_I32_ADD_IMM else OP_I64_ADD_IMM)
@@ -799,6 +897,7 @@ private class FunctionCompiler(
             return
         }
         val comparison = comparisonOf(op)
+        if (compileImmediate(op, comparison, first, second)) return
         val specialized = SPECIALIZED_BINARY.indexOf(op)
         when {
             comparison >= 0 -> {
@@ -822,6 +921,64 @@ private class FunctionCompiler(
      * For an addition or subtraction of a constant register [second] that fits the immediate of
      * `add_imm`: the 32-bit addend. Subtraction adds the negated constant, which wraps the same.
      */
+    /**
+     * Emits [op] with a constant operand as an immediate, if it has such a form and the constant
+     * fits; a comparison with the constant on the left swaps. Returns whether it emitted.
+     */
+    private fun compileImmediate(
+        op: NumericOp,
+        comparison: Int,
+        first: Int,
+        second: Int,
+    ): Boolean {
+        val i64 = op.operand == ValueType.I64
+        if (comparison >= 0) {
+            val compare = if (i64) OP_I64_COMPARE_IMM else OP_I32_COMPARE_IMM
+            val rightImmediate = immediateOf(second, i64)
+            val leftImmediate = immediateOf(first, i64)
+            when {
+                rightImmediate != null -> {
+                    emitProducer(compare + comparison)
+                    emit(first)
+                    emit(rightImmediate)
+                }
+
+                leftImmediate != null -> {
+                    emitProducer(compare + SWAPPED_COMPARISON[comparison])
+                    emit(second)
+                    emit(leftImmediate)
+                }
+
+                else -> {
+                    return false
+                }
+            }
+            return true
+        }
+        val index = IMMEDIATE_BINARY.indexOf(op)
+        if (index < 0) return false
+        var immediate = immediateOf(second, i64) ?: return false
+        when (op) {
+            NumericOp.I32Shl, NumericOp.I32ShrS, NumericOp.I32ShrU -> immediate = immediate and I32_SHIFT_MASK
+            NumericOp.I64Shl, NumericOp.I64ShrS, NumericOp.I64ShrU -> immediate = immediate and I64_SHIFT_MASK
+            else -> {}
+        }
+        emitProducer(OP_FIRST_IMMEDIATE_BINARY + index)
+        emit(first)
+        emit(immediate)
+        return true
+    }
+
+    /** The value of constant [register] as an immediate: always for i32, for i64 when it fits 32 bits. */
+    private fun immediateOf(
+        register: Int,
+        i64: Boolean,
+    ): Int? {
+        if (!isConstant(register)) return null
+        val value = constantValue(register)
+        return if (!i64 || value in Int.MIN_VALUE..Int.MAX_VALUE) value.toInt() else null
+    }
+
     private fun immediateAddend(
         op: NumericOp,
         second: Int,

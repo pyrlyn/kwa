@@ -37,7 +37,7 @@ internal class WasmFunction(
      * rather than `lazy`: it is read on every call, and the store is single-threaded anyway.
      */
     val code: CompiledFunction
-        get() = compiled ?: compileFunction(instance.module, type, body).also { compiled = it }
+        get() = compiled ?: compileFunction(instance.module, type, body, instance.store.metered).also { compiled = it }
 }
 
 /**

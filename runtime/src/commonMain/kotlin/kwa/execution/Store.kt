@@ -36,7 +36,28 @@ internal const val U32_MASK: Long = 0xFFFF_FFFFL
  * reference value is only meaningful inside the store that made it, so instances that link
  * against each other must live in one store. A store is not thread-safe.
  */
-public class Store {
+public class Store(
+    /** What the code in this store may use; no limits by default. */
+    public val limits: StoreLimits = StoreLimits(),
+) {
+    /** Whether the code charges gas: compiled with `gas` instructions (decision 0005). */
+    internal val metered: Boolean = limits.gas != null
+
+    /** The gas left; meaningful only when [metered]. */
+    internal var gasLeft: Long = limits.gas ?: 0L
+
+    /**
+     * The gas left, or null when the store does not meter. Code that runs out traps with
+     * [TrapKind.OutOfGas] and leaves zero; set a new amount to refill.
+     */
+    public var gas: Long?
+        get() = if (metered) gasLeft else null
+        set(value) {
+            check(metered) { "the store does not meter gas" }
+            require(value != null && value >= 0) { "gas must be zero or more" }
+            gasLeft = value
+        }
+
     internal val functions = ArrayList<FunctionInstance>()
     internal val externs = ArrayList<Any?>()
 
@@ -263,22 +284,36 @@ public class MemoryInstance internal constructor(
     public val max: Long? = limits.max?.toLong()
     internal var bytes: ByteArray
 
+    /** The size in pages. A sub-page memory (see [StoreLimits.maxMemoryBytes]) has one page but fewer bytes. */
+    public var pages: Int
+        private set
+
     init {
         val pages = limits.min.toLong()
         if (pages > MAX_MEMORY_PAGES) throw Trap(TrapKind.ResourceLimit, "a memory of $pages pages")
-        bytes = ByteArray(pages.toInt() * PAGE_SIZE)
+        val wanted = pages * PAGE_SIZE
+        val cap = store.limits.maxMemoryBytes
+        bytes =
+            when {
+                cap == null || wanted <= cap -> ByteArray(wanted.toInt())
+                pages == 1L -> ByteArray(cap.toInt())
+                else -> throw Trap(TrapKind.ResourceLimit, "a memory of $pages pages is over the limit of $cap bytes")
+            }
+        this.pages = pages.toInt()
     }
-
-    public val pages: Int get() = bytes.size / PAGE_SIZE
 
     public val type: MemoryType get() = MemoryType(Limits(pages.toUInt(), max?.toUInt()))
 
     /** `memory.grow`: the old size in pages, or -1 when the memory cannot grow by [delta] pages. */
     internal fun grow(delta: Long): Int {
         val old = pages
+        if (delta == 0L) return old
         val wanted = old + delta
         if (wanted > (max ?: MAX_SPEC_PAGES) || wanted > MAX_MEMORY_PAGES) return -1
-        if (delta != 0L) bytes = bytes.copyOf(wanted.toInt() * PAGE_SIZE)
+        val cap = store.limits.maxMemoryBytes
+        if (cap != null && wanted * PAGE_SIZE > cap) return -1
+        bytes = bytes.copyOf(wanted.toInt() * PAGE_SIZE)
+        pages = wanted.toInt()
         return old
     }
 
@@ -312,4 +347,22 @@ public class GlobalInstance internal constructor(
             require(value.type == type.valueType) { "a ${value.type.text} in a global of ${type.valueType.text}" }
             slot = store.toSlot(value)
         }
+}
+
+/**
+ * Limits for the code in one [Store] (decision 0005).
+ *
+ * [maxMemoryBytes] caps each linear memory: a memory that starts larger fails to instantiate with
+ * [TrapKind.ResourceLimit], and `memory.grow` past it returns -1. A cap below one page still lets
+ * a one-page memory exist with only that many bytes, as wasm3 does for small devices; accesses
+ * past them trap. [gas] turns on metering with that much gas: every Wasm instruction costs one.
+ */
+public class StoreLimits(
+    public val maxMemoryBytes: Long? = null,
+    public val gas: Long? = null,
+) {
+    init {
+        require(maxMemoryBytes == null || maxMemoryBytes >= 0) { "maxMemoryBytes must be zero or more" }
+        require(gas == null || gas >= 0) { "gas must be zero or more" }
+    }
 }

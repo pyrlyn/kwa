@@ -305,6 +305,46 @@ internal class Interpreter(
                     pc += 5
                 }
 
+                // Constant operand forms (decision 0005): the frequent ones here, the rest in
+                // [other]. Measured: each case added to this `when` costs the whole loop a little.
+                OP_I32_MUL_IMM -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() * code[pc + 3]).toLong()
+                    pc += 4
+                }
+
+                OP_I32_AND_IMM -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() and code[pc + 3]).toLong()
+                    pc += 4
+                }
+
+                // Immediate shift amounts are masked when compiled.
+                OP_I32_SHL_IMM -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() shl code[pc + 3]).toLong()
+                    pc += 4
+                }
+
+                OP_I32_SHR_U_IMM -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() ushr code[pc + 3]).toLong()
+                    pc += 4
+                }
+
+                OP_I32_STORE_IMM -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 1]], code[pc + 3], Int.SIZE_BYTES, memory)
+                    writeLittleEndian(memory.bytes, at, Int.SIZE_BYTES, code[pc + 2].toLong())
+                    pc += 4
+                }
+
+                OP_GAS -> {
+                    val left = store.gasLeft - code[pc + 1]
+                    if (left < 0) {
+                        store.gasLeft = 0
+                        throw Trap(TrapKind.OutOfGas)
+                    }
+                    store.gasLeft = left
+                    pc += 2
+                }
+
                 OP_I32_ADD_IMM -> {
                     regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() + code[pc + 3]).toLong()
                     pc += 4
@@ -454,6 +494,22 @@ internal class Interpreter(
                     pc = if (regs[fp + code[pc + 1]].toInt() != regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
                 }
 
+                OP_BR_I32_COMPARE_IMM + COMPARE_LT_S -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() < code[pc + 2]) code[pc + 3] else pc + 4
+                }
+
+                OP_BR_I32_COMPARE_IMM + COMPARE_GE_S -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() >= code[pc + 2]) code[pc + 3] else pc + 4
+                }
+
+                OP_BR_I32_COMPARE_IMM + COMPARE_EQ -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() == code[pc + 2]) code[pc + 3] else pc + 4
+                }
+
+                OP_BR_I32_COMPARE_IMM + COMPARE_NE -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() != code[pc + 2]) code[pc + 3] else pc + 4
+                }
+
                 else -> {
                     pc = other(op, code, pc, regs, fp)
                 }
@@ -461,7 +517,10 @@ internal class Interpreter(
         }
     }
 
-    /** The comparisons, the other compare-and-branch forms and [tableOrMemory]; returns the next pc. */
+    /**
+     * The comparisons, the other compare-and-branch forms, the other constant operand forms and
+     * [tableOrMemory]; returns the next pc.
+     */
     private fun other(
         op: Int,
         code: IntArray,
@@ -487,9 +546,88 @@ internal class Interpreter(
                 if (holds) code[pc + 3] else pc + 4
             }
 
-            in OP_BR_I64_COMPARE until OPCODE_COUNT -> {
+            in OP_BR_I64_COMPARE until OP_BR_COMPARE_END -> {
                 val holds = compareI64(op - OP_BR_I64_COMPARE, regs[fp + code[pc + 1]], regs[fp + code[pc + 2]])
                 if (holds) code[pc + 3] else pc + 4
+            }
+
+            OP_I32_OR_IMM -> {
+                regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() or code[pc + 3]).toLong()
+                pc + 4
+            }
+
+            OP_I32_XOR_IMM -> {
+                regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() xor code[pc + 3]).toLong()
+                pc + 4
+            }
+
+            OP_I32_SHR_S_IMM -> {
+                regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() shr code[pc + 3]).toLong()
+                pc + 4
+            }
+
+            OP_I64_MUL_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] * code[pc + 3].toLong()
+                pc + 4
+            }
+
+            OP_I64_AND_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] and code[pc + 3].toLong()
+                pc + 4
+            }
+
+            OP_I64_OR_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] or code[pc + 3].toLong()
+                pc + 4
+            }
+
+            OP_I64_XOR_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] xor code[pc + 3].toLong()
+                pc + 4
+            }
+
+            OP_I64_SHL_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] shl code[pc + 3]
+                pc + 4
+            }
+
+            OP_I64_SHR_S_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] shr code[pc + 3]
+                pc + 4
+            }
+
+            OP_I64_SHR_U_IMM -> {
+                regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] ushr code[pc + 3]
+                pc + 4
+            }
+
+            in OP_I32_COMPARE_IMM until OP_I64_COMPARE_IMM -> {
+                val holds = compareI32(op - OP_I32_COMPARE_IMM, regs[fp + code[pc + 2]].toInt(), code[pc + 3])
+                regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
+                pc + 4
+            }
+
+            in OP_I64_COMPARE_IMM until OP_BR_I32_COMPARE_IMM -> {
+                val holds = compareI64(op - OP_I64_COMPARE_IMM, regs[fp + code[pc + 2]], code[pc + 3].toLong())
+                regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
+                pc + 4
+            }
+
+            in OP_BR_I32_COMPARE_IMM until OP_BR_I64_COMPARE_IMM -> {
+                val holds = compareI32(op - OP_BR_I32_COMPARE_IMM, regs[fp + code[pc + 1]].toInt(), code[pc + 2])
+                if (holds) code[pc + 3] else pc + 4
+            }
+
+            in OP_BR_I64_COMPARE_IMM until OP_I32_STORE_IMM -> {
+                val holds = compareI64(op - OP_BR_I64_COMPARE_IMM, regs[fp + code[pc + 1]], code[pc + 2].toLong())
+                if (holds) code[pc + 3] else pc + 4
+            }
+
+            OP_I64_STORE_IMM -> {
+                val memory = instance.memories[0]
+                val at = address(regs[fp + code[pc + 1]], code[pc + 3], Long.SIZE_BYTES, memory)
+                writeLittleEndian(memory.bytes, at, Long.SIZE_BYTES, code[pc + 2].toLong())
+                pc + 4
             }
 
             else -> {

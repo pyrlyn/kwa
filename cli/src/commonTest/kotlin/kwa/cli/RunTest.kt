@@ -43,6 +43,23 @@ private val TRAP_MODULE =
         bytes(0x07, 0x08, 0x01, 0x04, 0x74, 0x72, 0x61, 0x70, 0x00, 0x00) + // export "trap"
         bytes(0x0A, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0B) // code
 
+/** `(func (export "spin") (loop (br 0)))`, forever. */
+private val SPIN_MODULE =
+    HEADER +
+        bytes(0x01, 0x04, 0x01, 0x60, 0x00, 0x00) + // type
+        bytes(0x03, 0x02, 0x01, 0x00) + // function
+        bytes(0x07, 0x08, 0x01, 0x04, 0x73, 0x70, 0x69, 0x6E, 0x00, 0x00) + // export "spin"
+        bytes(0x0A, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0C, 0x00, 0x0B, 0x0B) // code
+
+/** `(memory 2) (func (export "size") (result i32) memory.size)`. */
+private val MEMORY_MODULE =
+    HEADER +
+        bytes(0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F) + // type
+        bytes(0x03, 0x02, 0x01, 0x00) + // function
+        bytes(0x05, 0x03, 0x01, 0x00, 0x02) + // memory
+        bytes(0x07, 0x08, 0x01, 0x04, 0x73, 0x69, 0x7A, 0x65, 0x00, 0x00) + // export "size"
+        bytes(0x0A, 0x06, 0x01, 0x04, 0x00, 0x3F, 0x00, 0x0B) // code
+
 private const val BYTE_MASK = 0xFF
 private const val HEX_RADIX = 16
 private const val HEX_DIGITS_PER_BYTE = 2
@@ -145,5 +162,45 @@ class RunTest {
         val io = RecordingIo(mapOf("s" to "bogus 1".encodeToByteArray()))
         assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))
         assertEquals(listOf("1 fail unknown command bogus"), io.out)
+    }
+
+    @Test
+    fun gasStopsAnEndlessLoop() {
+        val io = RecordingIo(mapOf("spin.wasm" to SPIN_MODULE))
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "--gas", "1000", "spin.wasm", "spin"), io))
+        assertContains(io.err.single(), "out of gas")
+    }
+
+    @Test
+    fun enoughGasLetsTheCallFinish() {
+        val io = RecordingIo(mapOf("add.wasm" to ADD_MODULE))
+        assertEquals(EXIT_OK, runCli(listOf("run", "--gas", "1000", "add.wasm", "add", "2", "3"), io))
+        assertEquals(listOf("5"), io.out)
+    }
+
+    @Test
+    fun maxMemoryRefusesALargerMemory() {
+        val files = mapOf("memory.wasm" to MEMORY_MODULE)
+        val small = RecordingIo(files)
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "--max-memory", "65536", "memory.wasm", "size"), small))
+        assertContains(small.err.single(), "resource limit")
+        val enough = RecordingIo(files)
+        assertEquals(EXIT_OK, runCli(listOf("run", "--max-memory", "131072", "--gas", "10", "memory.wasm", "size"), enough))
+        assertEquals(listOf("2"), enough.out)
+    }
+
+    @Test
+    fun badRunOptionsAreUsageErrors() {
+        for (args in listOf(
+            listOf("run", "--gas"),
+            listOf("run", "--gas", "lots", "add.wasm", "add"),
+            listOf("run", "--gas", "-1", "add.wasm", "add"),
+            listOf("run", "--gas", "1", "--gas", "2", "add.wasm", "add"),
+            listOf("run", "--fuel", "1", "add.wasm", "add"),
+            listOf("run", "--gas", "1", "add.wasm"),
+        )) {
+            val io = RecordingIo(mapOf("add.wasm" to ADD_MODULE))
+            assertEquals(EXIT_USAGE, runCli(args, io), args.toString())
+        }
     }
 }
