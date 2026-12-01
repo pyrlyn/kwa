@@ -436,19 +436,8 @@ internal class Interpreter(
                     pc += 4
                 }
 
-                in OP_I32_COMPARE until OP_I64_COMPARE -> {
-                    val holds = compareI32(op - OP_I32_COMPARE, regs[fp + code[pc + 2]].toInt(), regs[fp + code[pc + 3]].toInt())
-                    regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
-                    pc += 4
-                }
-
-                in OP_I64_COMPARE until OP_BR_I32_COMPARE -> {
-                    val holds = compareI64(op - OP_I64_COMPARE, regs[fp + code[pc + 2]], regs[fp + code[pc + 3]])
-                    regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
-                    pc += 4
-                }
-
-                // The hottest compare-and-branch forms, then the rest.
+                // The hottest compare-and-branch forms; the rest are in [other]. Every branch of
+                // this `when` is a constant, so that it compiles to one jump table.
                 OP_BR_I32_COMPARE + COMPARE_LT_S -> {
                     pc = if (regs[fp + code[pc + 1]].toInt() < regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
                 }
@@ -465,23 +454,49 @@ internal class Interpreter(
                     pc = if (regs[fp + code[pc + 1]].toInt() != regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
                 }
 
-                in OP_BR_I32_COMPARE until OP_BR_I64_COMPARE -> {
-                    val holds = compareI32(op - OP_BR_I32_COMPARE, regs[fp + code[pc + 1]].toInt(), regs[fp + code[pc + 2]].toInt())
-                    pc = if (holds) code[pc + 3] else pc + 4
-                }
-
-                in OP_BR_I64_COMPARE until OPCODE_COUNT -> {
-                    val holds = compareI64(op - OP_BR_I64_COMPARE, regs[fp + code[pc + 1]], regs[fp + code[pc + 2]])
-                    pc = if (holds) code[pc + 3] else pc + 4
-                }
-
                 else -> {
-                    tableOrMemory(op, code, pc, regs, fp)
-                    pc += 1 + operandCount(op)
+                    pc = other(op, code, pc, regs, fp)
                 }
             }
         }
     }
+
+    /** The comparisons, the other compare-and-branch forms and [tableOrMemory]; returns the next pc. */
+    private fun other(
+        op: Int,
+        code: IntArray,
+        pc: Int,
+        regs: LongArray,
+        fp: Int,
+    ): Int =
+        when (op) {
+            in OP_I32_COMPARE until OP_I64_COMPARE -> {
+                val holds = compareI32(op - OP_I32_COMPARE, regs[fp + code[pc + 2]].toInt(), regs[fp + code[pc + 3]].toInt())
+                regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
+                pc + 4
+            }
+
+            in OP_I64_COMPARE until OP_BR_I32_COMPARE -> {
+                val holds = compareI64(op - OP_I64_COMPARE, regs[fp + code[pc + 2]], regs[fp + code[pc + 3]])
+                regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
+                pc + 4
+            }
+
+            in OP_BR_I32_COMPARE until OP_BR_I64_COMPARE -> {
+                val holds = compareI32(op - OP_BR_I32_COMPARE, regs[fp + code[pc + 1]].toInt(), regs[fp + code[pc + 2]].toInt())
+                if (holds) code[pc + 3] else pc + 4
+            }
+
+            in OP_BR_I64_COMPARE until OPCODE_COUNT -> {
+                val holds = compareI64(op - OP_BR_I64_COMPARE, regs[fp + code[pc + 1]], regs[fp + code[pc + 2]])
+                if (holds) code[pc + 3] else pc + 4
+            }
+
+            else -> {
+                tableOrMemory(op, code, pc, regs, fp)
+                pc + 1 + operandCount(op)
+            }
+        }
 
     private val memory: MemoryInstance get() = instance.memories[0]
 
