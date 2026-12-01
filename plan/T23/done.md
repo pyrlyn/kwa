@@ -1,6 +1,6 @@
 # T23. Done
 
-Pull request: (opened after this file; see the next commit)
+Pull request: https://github.com/pyrlyn/kwa/pull/7
 
 ## What was done
 
