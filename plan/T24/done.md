@@ -1,6 +1,6 @@
 # T24. Done
 
-Pull request: PR_URL
+Pull request: https://github.com/pyrlyn/kwa/pull/8
 
 ## What was done
 
