@@ -11,6 +11,7 @@ import platform.posix.ferror
 import platform.posix.fopen
 import platform.posix.fputs
 import platform.posix.fread
+import platform.posix.fwrite
 import platform.posix.stderr
 import platform.posix.strerror
 import kwa.wasi.HostClock
@@ -57,6 +58,24 @@ internal object PosixIo : CliIo {
             return buffer.copyOf(size)
         } finally {
             fclose(file)
+        }
+    }
+
+    override fun writeFile(
+        path: String,
+        data: ByteArray,
+    ) {
+        val file = fopen(path, "wb") ?: throw FileWriteException("cannot write $path: ${lastError()}")
+        try {
+            val written =
+                if (data.isEmpty()) {
+                    0
+                } else {
+                    data.usePinned { pinned -> fwrite(pinned.addressOf(0), 1.convert(), data.size.convert(), file).toInt() }
+                }
+            if (written != data.size) throw FileWriteException("cannot write $path: ${lastError()}")
+        } finally {
+            if (fclose(file) != 0) throw FileWriteException("cannot write $path: ${lastError()}")
         }
     }
 

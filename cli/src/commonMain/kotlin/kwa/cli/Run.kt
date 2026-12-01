@@ -1,13 +1,18 @@
 package kwa.cli
 
+import kwa.binary.ModuleDecodeException
 import kwa.execution.FunctionInstance
 import kwa.execution.LinkException
 import kwa.execution.MemoryInstance
 import kwa.execution.ModuleInstance
+import kwa.execution.PrecompiledCode
 import kwa.execution.Store
 import kwa.execution.Trap
 import kwa.execution.Value
+import kwa.execution.aot.AotException
+import kwa.execution.aot.loadArtifact
 import kwa.execution.instantiate
+import kwa.module.Module
 import kwa.module.ValueType
 import kwa.validation.ModuleValidationException
 import kwa.validation.validateModule
@@ -19,7 +24,9 @@ import kwa.wasi.WasiExit
 /**
  * `kwa run`: validates and instantiates the module named in [operands] with the WASI preview 1
  * imports, then either runs it as a WASI command (`_start`, exit status from `proc_exit`) or calls
- * the exported function named after the file with numeric arguments and prints the results.
+ * the exported function named after the file with numeric arguments and prints the results. With
+ * `--allow-precompiled` the file is an artifact of `kwa compile`, whose compiled functions run as
+ * native code.
  */
 internal fun runModule(
     operands: List<String>,
@@ -33,12 +40,20 @@ internal fun runModule(
             return EXIT_USAGE
         }
     val path = options.file
-    val module = load(path, io) ?: return EXIT_FAILURE
-    try {
-        validateModule(module)
-    } catch (failure: ModuleValidationException) {
-        io.err("kwa: $path: invalid module: ${failure.message}")
-        return EXIT_FAILURE
+    val code: PrecompiledCode?
+    val module: Module
+    if (options.precompiled) {
+        code = loadPrecompiled(path, io) ?: return EXIT_FAILURE
+        module = code.module
+    } else {
+        code = null
+        module = load(path, io) ?: return EXIT_FAILURE
+        try {
+            validateModule(module)
+        } catch (failure: ModuleValidationException) {
+            io.err("kwa: $path: invalid module: ${failure.message}")
+            return EXIT_FAILURE
+        }
     }
     val wasi =
         try {
@@ -49,7 +64,7 @@ internal fun runModule(
         }
     return try {
         val store = Store(options.limits)
-        val instance = store.instantiate(module, wasi.imports(store))
+        val instance = store.instantiate(module, wasi.imports(store), code)
         if (options.export == null) {
             if (instance.export(START_EXPORT) !is FunctionInstance) {
                 io.err("kwa: $path: no exported function ${quote(START_EXPORT)}; name an export to call")
@@ -69,6 +84,27 @@ internal fun runModule(
         EXIT_FAILURE
     }
 }
+
+/** The code of the artifact at [path], already checked against this engine; null after reporting why not. */
+private fun loadPrecompiled(
+    path: String,
+    io: CliIo,
+): PrecompiledCode? =
+    try {
+        loadArtifact(io.readFile(path))
+    } catch (failure: FileReadException) {
+        io.err("kwa: ${failure.message}")
+        null
+    } catch (failure: AotException) {
+        io.err("kwa: $path: cannot load artifact: ${failure.message}")
+        null
+    } catch (failure: ModuleDecodeException) {
+        io.err("kwa: $path: malformed module in artifact: ${failure.message}")
+        null
+    } catch (failure: ModuleValidationException) {
+        io.err("kwa: $path: invalid module in artifact: ${failure.message}")
+        null
+    }
 
 /** Calls the exported function [export] with [arguments] parsed by its parameter types and prints the results. */
 private fun callExport(

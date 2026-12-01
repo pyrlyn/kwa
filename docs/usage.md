@@ -1,8 +1,9 @@
 # Building and using KWA
 
 KWA is in Phase 1 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
-WebAssembly 2.0 modules (without SIMD) with an interpreter. How execution works is in
-[execution.md](execution.md).
+WebAssembly 2.0 modules (without SIMD) with an interpreter, and can compile them ahead of time to
+native code. How execution works is in [execution.md](execution.md), ahead-of-time compilation in
+[aot.md](aot.md).
 
 ## Requirements
 
@@ -15,6 +16,10 @@ Kotlin Gradle plugin and, on the first native build, the Kotlin/Native compiler 
 
 The [official core tests](#official-core-tests) additionally need the `third_party/spec` submodule,
 Python 3 and [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools).
+
+[Ahead-of-time compilation](aot.md) (`kwa compile`, the AOT unit tests and the AOT checks of the
+smoke test) needs clang: on macOS the one of the Xcode command line tools, on Linux the
+distribution's. Running an artifact needs no toolchain.
 
 ## Build
 
@@ -38,7 +43,11 @@ kwa run [option...] <file.wasm> [-- argument...]
 kwa run [option...] <file.wasm> <export> [number...]
                               Instantiate a module and call an exported function with
                               the given numbers; print each result on its own line.
-kwa script <file>             Run a test script written by scripts/spec.py.
+kwa compile <file.wasm> [-o <file.cwasm>] [--emit-llvm <file.ll>]
+                              Compile a module ahead of time to native code (needs clang)
+                              and write the artifact; print which functions stay in the
+                              interpreter.
+kwa script [--aot] <file>     Run a test script written by scripts/spec.py.
 kwa help                      Print the usage text (also --help and -h).
 ```
 
@@ -154,13 +163,42 @@ $ kwa run --gas 100000000 testdata/bench.wasm fib 20
 Each of these takes a whole number of zero or more and may appear once; anything else is a usage
 error.
 
+- `--allow-precompiled`: the file is an artifact of [`kwa compile`](#kwa-compile) rather than a
+  module; its compiled functions run as native code ([AOT](aot.md)), WASI commands included.
+  `--max-memory` and the WASI options apply; `--gas` cannot be combined with it (native code does
+  not meter), which is a usage error. An artifact that is malformed, or was built by another engine
+  version, for another target or from another module, is refused with
+  `kwa: <file>: cannot load artifact: <reason>` and exit status 1.
+
+```console
+$ kwa compile testdata/run.wasm -o run.cwasm
+run.cwasm: 3 of 4 functions compiled to native code
+func 2: interpreter: more than one result
+$ kwa run --allow-precompiled run.cwasm fac 20
+2432902008176640000
+```
+
+### `kwa compile`
+
+```text
+kwa compile <file.wasm> [-o <file.cwasm>] [--emit-llvm <file.ll>]
+```
+
+Decodes and validates the module, compiles every supported function ahead of time to native code
+with clang and writes the artifact, by default next to the input with the extension `.cwasm`. It
+prints how many functions were compiled and, for each function that stays in the interpreter, its
+index and the reason. `--emit-llvm` also writes the LLVM IR the native code was built from. The
+compiler is `clang` on the `PATH` unless `KWA_CC` names another one. See [AOT](aot.md) for how it
+works, what is compiled, and its limits.
+
 ### `kwa script`
 
 The execution half of the [official core tests](#official-core-tests). `scripts/spec.py` writes one
 text file per `.wast` script, one command per line, and `kwa script` runs them in one store so that
 registered modules stay linked. It prints `<line> ok` or `<line> fail <reason>` for every command
-and exits with 1 if any failed. The format is described at the top of
-`cli/src/commonMain/kotlin/kwa/cli/Script.kt`; it is an internal interface between the two, not a
+and exits with 1 if any failed. With `--aot` (`scripts/spec.py --aot`) every module is
+compiled ahead of time, saved and reloaded as an artifact before it is instantiated. The format is
+described at the top of `cli/src/commonMain/kotlin/kwa/cli/Script.kt`; it is an internal interface between the two, not a
 stable one. The host module `spectest` of the reference interpreter (`print*`, `global_*`,
 `table`, `memory`) is built in.
 
@@ -169,8 +207,8 @@ stable one. The host module `spectest` of the reference interpreter (`print*`, `
 | Status | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | A file cannot be read, is not a well-formed binary module or, for `validate` and `run`, is not a valid one; `run` cannot link the module, finds no `_start` for a command, or the call traps; a `script` command fails. |
-| 2 | Usage error: unknown command or option, wrong number of arguments, a missing `--dir` directory. |
+| 1 | A file cannot be read or written, is not a well-formed binary module or, for `validate`, `run` and `compile`, is not a valid one; an artifact is refused; `compile` cannot run clang; `run` cannot link the module, finds no `_start` for a command, or the call traps; a `script` command fails. |
+| 2 | Usage error: unknown command or option, wrong number of arguments, a missing `--dir` directory, `--gas` with `--allow-precompiled`. |
 | other | A WASI command exits with the status it passes to `proc_exit`. |
 
 Results go to standard output. Errors go to standard error, prefixed with `kwa:`.
@@ -192,8 +230,9 @@ status for bad input and wrong usage:
 scripts/smoke.sh cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests and
-the WASI tests on macOS arm64 and Linux x86_64 for every pull request and every push to `main`.
+CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
+(interpreted and with `--aot`) and the WASI tests on macOS arm64 and Linux x86_64 for every pull
+request and every push to `main`.
 
 ### WASI tests
 
@@ -273,6 +312,9 @@ Options:
 - `scripts/spec.py <kwa> names.wast align.wast` runs only the named scripts (paths relative to
   `third_party/spec/test/core`).
 - `--wasm-tools PATH` names the `wasm-tools` executable when it is not on `PATH`.
+- `--aot` runs every module as native code: `kwa script --aot` compiles it ahead of time, writes
+  and reloads the artifact, and instantiates from it ([AOT](aot.md#tests)). Slower, since clang runs
+  once per module.
 - `--keep DIR` keeps the converted modules in `DIR`, which must not exist, to rerun `kwa` on one of
   them by hand. Each `FAIL` line ends with the file's path inside that directory.
 

@@ -132,8 +132,14 @@ internal class Interpreter(
     ): Int =
         when (callee) {
             is WasmFunction -> {
-                enter(callee, base, returnPc)
-                0
+                val native = callee.native
+                if (native == null) {
+                    enter(callee, base, returnPc)
+                    0
+                } else {
+                    native.call(stack.copyOfRange(base, base + callee.type.parameters.size)).copyInto(stack, base)
+                    returnPc
+                }
             }
 
             is HostFunction -> {

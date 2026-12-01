@@ -12,4 +12,11 @@ subprojects {
         compilerOptions { allWarningsAsErrors.set(true) }
         sourceSets.commonTest.dependencies { implementation(kotlin("test")) }
     }
+    // CI keeps only the log, so a failing test prints its exception and message, not just its name.
+    tasks.withType<AbstractTestTask>().configureEach {
+        testLogging {
+            events("failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
 }

@@ -32,6 +32,8 @@ internal class RunOptions(
     val file: String,
     val export: String?,
     val arguments: List<String>,
+    /** `--allow-precompiled`: [file] is an artifact of `kwa compile` rather than a module. */
+    val precompiled: Boolean = false,
 )
 
 /** A usage error in the operands of `kwa run`. */
@@ -44,6 +46,7 @@ internal fun parseRunOptions(operands: List<String>): RunOptions {
     val environment = ArrayList<String>()
     var gas: Long? = null
     var maxMemory: Long? = null
+    var precompiled = false
     var index = 0
     fun value(option: String): String =
         operands.getOrNull(++index) ?: throw RunUsageException("$option needs a value")
@@ -60,6 +63,11 @@ internal fun parseRunOptions(operands: List<String>): RunOptions {
 
             OPTION_MAX_MEMORY -> {
                 maxMemory = count(option, maxMemory)
+            }
+
+            FLAG_ALLOW_PRECOMPILED -> {
+                if (precompiled) throw RunUsageException("$option is given twice")
+                precompiled = true
             }
 
             OPTION_DIR -> {
@@ -84,11 +92,14 @@ internal fun parseRunOptions(operands: List<String>): RunOptions {
     }
     val file = operands.getOrNull(index) ?: throw RunUsageException("no module to run")
     val rest = operands.drop(index + 1)
+    if (precompiled && gas != null) {
+        throw RunUsageException("$OPTION_GAS cannot be used with $FLAG_ALLOW_PRECOMPILED: native code does not meter gas")
+    }
     val limits = StoreLimits(maxMemoryBytes = maxMemory, gas = gas)
     return when {
-        rest.isEmpty() -> RunOptions(limits, directories, environment, file, null, emptyList())
-        rest.first() == END_OF_OPTIONS -> RunOptions(limits, directories, environment, file, null, rest.drop(1))
-        else -> RunOptions(limits, directories, environment, file, rest.first(), rest.drop(1))
+        rest.isEmpty() -> RunOptions(limits, directories, environment, file, null, emptyList(), precompiled)
+        rest.first() == END_OF_OPTIONS -> RunOptions(limits, directories, environment, file, null, rest.drop(1), precompiled)
+        else -> RunOptions(limits, directories, environment, file, rest.first(), rest.drop(1), precompiled)
     }
 }
 

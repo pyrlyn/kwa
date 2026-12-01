@@ -16,6 +16,15 @@ private class FakeIo(
     override fun readFile(path: String): ByteArray =
         files[path] ?: throw FileReadException("cannot open $path: no such file")
 
+    val written = mutableMapOf<String, ByteArray>()
+
+    override fun writeFile(
+        path: String,
+        data: ByteArray,
+    ) {
+        written[path] = data
+    }
+
     override fun out(line: String) {
         out += line
     }

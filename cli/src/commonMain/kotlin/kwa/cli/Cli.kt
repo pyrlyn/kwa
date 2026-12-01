@@ -19,6 +19,13 @@ private const val COMMAND_INSPECT = "inspect"
 private const val COMMAND_VALIDATE = "validate"
 private const val COMMAND_RUN = "run"
 private const val COMMAND_SCRIPT = "script"
+private const val COMMAND_COMPILE = "compile"
+
+/** `kwa run --allow-precompiled`: the file is an artifact of `kwa compile`, as in Wasmtime. */
+internal const val FLAG_ALLOW_PRECOMPILED = "--allow-precompiled"
+
+/** `kwa script --aot`: every module of the script is compiled ahead of time before it is instantiated. */
+internal const val FLAG_AOT = "--aot"
 
 private val HELP_FLAGS = setOf("-h", "--help", "help")
 
@@ -37,12 +44,19 @@ internal val USAGE =
       run [option...] <file.wasm> <export> [number...]
                                 Instantiate a module and call an exported function with
                                 the given numbers; print each result on its own line.
-      script <file>             Run a test script written by scripts/spec.py.
+      compile <file.wasm> [-o <file.cwasm>] [--emit-llvm <file.ll>]
+                                Compile a module ahead of time to native code (needs clang;
+                                see docs/aot.md) and write the artifact; print which
+                                functions stay in the interpreter.
+      script [--aot] <file>     Run a test script written by scripts/spec.py; with --aot
+                                each module is compiled ahead of time first.
       help                      Print this text.
 
     Options of run:
       --gas <n>                 Allow n Wasm instructions, then trap.
       --max-memory <bytes>      Cap each linear memory.
+      --allow-precompiled       The file is an artifact of `kwa compile`: its compiled
+                                functions run as native code. Not with --gas.
     WASI preview 1 options of run (the guest sees nothing else of the host):
       --dir HOST[::GUEST]       Give the guest the host directory HOST as GUEST.
       --memdir [HOST::]GUEST    Give it an in-memory directory GUEST, empty or a copy of
@@ -50,12 +64,16 @@ internal val USAGE =
       --env KEY=VALUE           Set an environment variable of the guest.
 
     Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
-    or (validate, run) is not a valid one, if the module cannot be instantiated, if the
-    call traps or if a script command fails, 2 on a usage error. A WASI command exits
-    with the status it passes to proc_exit.
+    or (validate, run, compile) is not a valid one, if an artifact is refused, if the
+    module cannot be instantiated or compiled, if the call traps or if a script command
+    fails, 2 on a usage error. A WASI command exits with the status it passes to proc_exit.
     """.trimIndent()
 
 internal class FileReadException(
+    message: String,
+) : Exception(message)
+
+internal class FileWriteException(
     message: String,
 ) : Exception(message)
 
@@ -63,6 +81,12 @@ internal class FileReadException(
 internal interface CliIo {
     /** Reads a whole file, or throws [FileReadException]. */
     fun readFile(path: String): ByteArray
+
+    /** Writes a whole file, replacing it, or throws [FileWriteException]. */
+    fun writeFile(
+        path: String,
+        data: ByteArray,
+    )
 
     fun out(line: String)
 
@@ -87,6 +111,8 @@ internal fun runCli(
         command == COMMAND_VALIDATE && operands.isNotEmpty() -> validate(operands, io)
         command == COMMAND_RUN && operands.isNotEmpty() -> runModule(operands, io)
         command == COMMAND_SCRIPT && operands.size == 1 -> runScript(operands.single(), io)
+        command == COMMAND_SCRIPT && operands.size == 2 && operands[0] == FLAG_AOT -> runScript(operands[1], io, aot = true)
+        command == COMMAND_COMPILE && operands.isNotEmpty() -> compile(operands, io)
         else -> {
             io.err(USAGE)
             EXIT_USAGE

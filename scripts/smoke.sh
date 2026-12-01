@@ -162,6 +162,35 @@ expect_in wasi-no-start err "_start"
 run wasi-bad-env "$EXIT_USAGE" run --env NOVALUE "$root/testdata/wasi/hello.wasm"
 expect_in wasi-bad-env err "KEY=VALUE"
 
+# Ahead-of-time compilation (docs/aot.md), which needs clang: compile the fixture of `kwa run`
+# (its multi-value function stays in the interpreter), run the native code, and check that traps,
+# the memory cap, a module passed as an artifact and gas are reported.
+run aot-compile "$EXIT_OK" compile "$root/testdata/run.wasm" -o "$work/run.cwasm"
+expect_in aot-compile out "3 of 4 functions compiled to native code"
+expect_in aot-compile out "func 2: interpreter: more than one result"
+run aot-fac "$EXIT_OK" run --allow-precompiled "$work/run.cwasm" fac 20
+expect_in aot-fac out "2432902008176640000"
+run aot-swap "$EXIT_OK" run --allow-precompiled "$work/run.cwasm" swap 1.5 2.5
+printf '2.5\n1.5\n' | diff -u - "$work/aot-swap.out" >&2 || fail "aot-swap: output differs"
+run aot-trap "$EXIT_FAILURE" run --allow-precompiled "$work/run.cwasm" div 7 0
+expect_in aot-trap err "trap: integer divide by zero"
+run aot-past-cap "$EXIT_FAILURE" run --allow-precompiled --max-memory 100 "$work/run.cwasm" byte 100
+expect_in aot-past-cap err "trap: out of bounds memory access"
+run aot-exhaustion "$EXIT_FAILURE" run --allow-precompiled "$work/run.cwasm" fac 1000000
+expect_in aot-exhaustion err "trap: call stack exhausted"
+run aot-not-an-artifact "$EXIT_FAILURE" run --allow-precompiled "$root/testdata/run.wasm" fac 1
+expect_in aot-not-an-artifact err "malformed artifact"
+run aot-gas "$EXIT_USAGE" run --allow-precompiled --gas 100 "$work/run.cwasm" fac 1
+expect_in aot-gas err "native code does not meter gas"
+
+# WASI commands as native code: the imports go through the callbacks, proc_exit crosses native frames.
+run aot-wasi-compile "$EXIT_OK" compile "$root/testdata/wasi/hello.wasm" -o "$work/hello.cwasm"
+run aot-wasi-hello "$HELLO_ARGC" run --allow-precompiled "$work/hello.cwasm" -- a b
+printf 'hello, wasi\n' | diff -u - "$work/aot-wasi-hello.out" >&2 || fail "aot-wasi-hello: output differs"
+run aot-wasi-copy-compile "$EXIT_OK" compile "$root/testdata/wasi/copy.wasm" -o "$work/copy.cwasm"
+run aot-wasi-memdir "$EXIT_OK" run --allow-precompiled --memdir "$work/dir::/data" "$work/copy.cwasm"
+expect_in aot-wasi-memdir out "smoke text"
+
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2
     exit "$EXIT_FAILURE"

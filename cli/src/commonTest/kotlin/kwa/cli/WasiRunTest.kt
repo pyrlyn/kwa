@@ -74,11 +74,18 @@ private const val PROGRAM_AND_THREE = 4
 private class WasiIo(
     override val wasi: TestWasiHost = TestWasiHost(),
 ) : CliIo {
-    val files = mapOf("hello.wasm" to HELLO, "copy.wasm" to COPY)
+    val files = mutableMapOf("hello.wasm" to HELLO, "copy.wasm" to COPY)
     val out = mutableListOf<String>()
     val err = mutableListOf<String>()
 
     override fun readFile(path: String): ByteArray = files[path] ?: throw FileReadException("cannot open $path: no such file")
+
+    override fun writeFile(
+        path: String,
+        data: ByteArray,
+    ) {
+        files[path] = data
+    }
 
     override fun out(line: String) {
         out += line
@@ -96,6 +103,16 @@ class WasiRunTest {
     fun aCommandRunsStartAndExitsWithItsStatus() {
         val io = WasiIo()
         assertEquals(ONLY_THE_PROGRAM, runCli(listOf("run", "hello.wasm"), io))
+        assertEquals("hello, wasi\n", io.wasi.stdout.text())
+        assertTrue(io.err.isEmpty())
+    }
+
+    @Test
+    fun aPrecompiledCommandRunsAsNativeCode() {
+        // The WASI imports are reached through native code's callbacks; proc_exit crosses its frames.
+        val io = WasiIo()
+        assertEquals(EXIT_OK, runCli(listOf("compile", "hello.wasm"), io), "${io.err}")
+        assertEquals(PROGRAM_AND_THREE, runCli(listOf("run", FLAG_ALLOW_PRECOMPILED, "hello.cwasm", "--", "a", "b", "c"), io))
         assertEquals("hello, wasi\n", io.wasi.stdout.text())
         assertTrue(io.err.isEmpty())
     }

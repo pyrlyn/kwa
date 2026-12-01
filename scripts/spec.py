@@ -19,7 +19,10 @@ Execution, through `kwa script`: the commands of one script are written, in orde
 Text-format `assert_malformed` modules need a text parser, which kwa does not have; they are counted
 and reported, not run. The pass and fail counts of the execution pass are printed per script.
 
-usage: scripts/spec.py <path-to-kwa> [--wasm-tools PATH] [--keep DIR] [name.wast ...]
+With `--aot` every module of the execution pass is compiled ahead of time (`kwa script --aot`), so
+the same commands check the native code of docs/aot.md; it needs clang, like `kwa compile`.
+
+usage: scripts/spec.py <path-to-kwa> [--wasm-tools PATH] [--keep DIR] [--aot] [name.wast ...]
 """
 
 import argparse
@@ -196,14 +199,14 @@ def is_text_module(command):
     return "filename" in command and "binary_filename" not in command and command.get("module_type") == "text"
 
 
-def execute(kwa, work, script_dir, lines):
+def execute(kwa, work, script_dir, lines, aot):
     """Run one script's commands; return {line: None if it passed, else the reason}."""
     script = work / script_dir / SCRIPT_FILE
     script.write_text("".join(" ".join(fields) + "\n" for fields in lines))
     expected = [fields[1] for fields in lines]
     try:
         result = subprocess.run(
-            [kwa, "script", str(script)],
+            [kwa, "script", *(["--aot"] if aot else []), str(script)],
             cwd=work,
             capture_output=True,
             text=True,
@@ -227,6 +230,7 @@ def main():
     parser.add_argument("kwa", help="path to the kwa executable")
     parser.add_argument("--wasm-tools", default="wasm-tools", help="the wasm-tools executable (default: from PATH)")
     parser.add_argument("--keep", metavar="DIR", help="keep the converted modules in DIR (it must not exist)")
+    parser.add_argument("--aot", action="store_true", help="compile every executed module ahead of time")
     parser.add_argument("scripts", nargs="*", help="scripts to run, relative to test/core (default: all)")
     args = parser.parse_args()
 
@@ -278,7 +282,7 @@ def main():
                     cases.append(Case(name, command["line"], kind, EXPECTED[kind], path, command.get("text", "")))
 
             if executed:
-                outcome = execute(str(kwa), work, script_dir, [fields for _, fields in executed])
+                outcome = execute(str(kwa), work, script_dir, [fields for _, fields in executed], args.aot)
                 passed = failed = 0
                 for kind, fields in executed:
                     reason = outcome[fields[1]]

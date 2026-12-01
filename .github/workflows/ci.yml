@@ -42,6 +42,10 @@ jobs:
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}
+      # Ahead-of-time compilation (docs/aot.md) builds native code with the clang that the runner
+      # image provides (Xcode's on macOS, the distribution's on Linux); the AOT tests need it.
+      - name: Show the C compiler
+        run: clang --version
       - name: Build and test
         run: ./gradlew check :cli:${{ matrix.link-task }} --console=plain
       - name: Smoke test the executable
@@ -52,6 +56,8 @@ jobs:
           version: "1.263.0"
       - name: Official core tests
         run: python3 scripts/spec.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe
+      - name: Official core tests, compiled ahead of time
+        run: python3 scripts/spec.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe --aot
       # The reference engine of the WASI differential checks; pinned, since its behaviour is the
       # expected output.
       - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
