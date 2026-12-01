@@ -6,7 +6,7 @@ KWA is not Kotlin/Wasm. Kotlin/Wasm compiles Kotlin *to* WebAssembly. KWA does t
 
 ## Status
 
-KWA has passed Phase 0 of the [roadmap](#phased-roadmap) and is working on Phase 1. It decodes a WebAssembly 2.0 binary (without SIMD), rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter over register bytecode with fused instructions: instantiation, linking, calls, memory, tables, globals and traps. The decoder, the validator and the interpreter pass the official core tests outside `simd/` (25 241 executing commands plus the malformed and invalid modules). There is no WASI yet, so `kwa run` executes modules without imports.
+KWA has passed Phase 0 of the [roadmap](#phased-roadmap) and is working on Phase 1. It decodes a WebAssembly 2.0 binary (without SIMD), rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter over register bytecode with fused instructions: instantiation, linking, calls, memory, tables, globals and traps, with an optional gas limit and memory cap per store. The decoder, the validator and the interpreter pass the official core tests outside `simd/` (25 241 executing commands plus the malformed and invalid modules). There is no WASI yet, so `kwa run` executes modules without imports.
 
 ```sh
 ./gradlew check                                   # build and run the tests

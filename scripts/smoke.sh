@@ -126,6 +126,17 @@ expect_in bench-fib out "6765"
 run bench-loop "$EXIT_OK" run "$root/testdata/bench.wasm" loop 1000
 expect_in bench-loop out "500500"
 
+# Limits (decision 0005): gas runs out in a long loop and suffices for a short call; a memory
+# capped below one page keeps its first bytes and traps past the cap.
+run gas-out "$EXIT_FAILURE" run --gas 100000 "$root/testdata/bench.wasm" loop 1000000
+expect_in gas-out err "trap: out of gas"
+run gas-enough "$EXIT_OK" run --gas 100000000 "$root/testdata/bench.wasm" fib 20
+expect_in gas-enough out "6765"
+run memory-capped "$EXIT_OK" run --max-memory 100 "$root/testdata/run.wasm" byte 1
+expect_in memory-capped out "119"
+run memory-past-cap "$EXIT_FAILURE" run --max-memory 100 "$root/testdata/run.wasm" byte 100
+expect_in memory-past-cap err "trap: out of bounds memory access"
+
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2
     exit "$EXIT_FAILURE"

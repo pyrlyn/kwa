@@ -1,5 +1,8 @@
 # 0004. Register bytecode with fused instructions
 
+Decision [0005](0005-operand-variants-and-limits.md) adds constant operand forms, gas and a memory
+cap to this instruction set; the rest stands.
+
 ## Context
 
 Decision 0003 chose a flat `IntArray` of stack instructions for the interpreter and left a

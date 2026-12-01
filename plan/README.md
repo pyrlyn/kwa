@@ -19,7 +19,7 @@ of the README (`T01` … `T21`), so a task keeps one name in the README, in this
 names and in commit messages. The README holds the full description, dependencies and estimate
 of each task; `task.md` links to it instead of repeating it.
 
-A task that is not in the README takes the next id after the highest one in use (`T24` is the
+A task that is not in the README takes the next id after the highest one in use (`T25` is the
 first free id). Ids are never reused.
 
 A README task that is too large for one reviewable pull request is split into subtasks

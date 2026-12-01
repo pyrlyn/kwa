@@ -3,6 +3,7 @@ package kwa.cli
 import kwa.execution.FunctionInstance
 import kwa.execution.LinkException
 import kwa.execution.Store
+import kwa.execution.StoreLimits
 import kwa.execution.Trap
 import kwa.execution.Value
 import kwa.execution.instantiate
@@ -19,6 +20,7 @@ internal fun runExport(
     export: String,
     arguments: List<String>,
     io: CliIo,
+    limits: StoreLimits = StoreLimits(),
 ): Int {
     val module = load(path, io) ?: return EXIT_FAILURE
     try {
@@ -28,7 +30,7 @@ internal fun runExport(
         return EXIT_FAILURE
     }
     return try {
-        val store = Store()
+        val store = Store(limits)
         val instance = store.instantiate(module)
         val function = instance.export(export) as? FunctionInstance
         if (function == null) {
@@ -56,6 +58,36 @@ internal fun runExport(
         io.err("kwa: $path: trap: ${trap.message}")
         EXIT_FAILURE
     }
+}
+
+internal const val OPTION_GAS = "--gas"
+internal const val OPTION_MAX_MEMORY = "--max-memory"
+
+/** The options of `kwa run` and the operands after them. */
+internal class RunOptions(
+    val limits: StoreLimits,
+    val rest: List<String>,
+)
+
+/**
+ * Reads the leading `--gas <n>` and `--max-memory <bytes>` options of `kwa run`. Null on an
+ * unknown option, a repeated one, or a value that is not a whole number of zero or more.
+ */
+internal fun parseRunOptions(operands: List<String>): RunOptions? {
+    var gas: Long? = null
+    var maxMemory: Long? = null
+    var index = 0
+    while (index < operands.size && operands[index].startsWith("--")) {
+        val option = operands[index]
+        val value = operands.getOrNull(index + 1)?.toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        when {
+            option == OPTION_GAS && gas == null -> gas = value
+            option == OPTION_MAX_MEMORY && maxMemory == null -> maxMemory = value
+            else -> return null
+        }
+        index += 2
+    }
+    return RunOptions(StoreLimits(maxMemoryBytes = maxMemory, gas = gas), operands.drop(index))
 }
 
 /** A number in the notation of [type]; integers may be written signed or unsigned. Null if it does not parse. */

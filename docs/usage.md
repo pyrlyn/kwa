@@ -32,9 +32,11 @@ is an ordinary native binary and can be renamed or copied anywhere.
 ```text
 kwa inspect <file.wasm>       Decode a module and print its exports, one per line.
 kwa validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
-kwa run <file.wasm> <export> [argument...]
+kwa run [--gas <n>] [--max-memory <bytes>] <file.wasm> <export> [argument...]
                               Instantiate a module and call an exported function with
                               the given numbers; print each result on its own line.
+                              --gas allows n Wasm instructions, then traps; --max-memory
+                              caps each linear memory.
 kwa script <file>             Run a test script written by scripts/spec.py.
 kwa help                      Print the usage text (also --help and -h).
 ```
@@ -115,8 +117,26 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   of the official tests: `unreachable`, `integer divide by zero`, `integer overflow`,
   `invalid conversion to integer`, `out of bounds memory access`, `out of bounds table access`,
   `undefined element`, `uninitialized element`, `indirect call type mismatch`,
-  `call stack exhausted`.
+  `call stack exhausted`; and, with the options below, `out of gas` and `resource limit exceeded`.
 - A wrong number of arguments or one that does not parse is a usage error (exit status 2).
+
+Options, before the file:
+
+- `--gas <n>`: the guest may execute about `n` Wasm instructions (start function included), then
+  traps with `out of gas`. How gas is charged is in [execution](execution.md#limits-for-guests).
+- `--max-memory <bytes>`: caps each linear memory. A module whose memory starts larger fails with
+  `trap: resource limit exceeded`; `memory.grow` past the cap returns -1. A cap below 65536 bytes
+  gives a one-page memory with only that many bytes.
+
+```console
+$ kwa run --gas 100000 testdata/bench.wasm loop 1000000
+kwa: testdata/bench.wasm: trap: out of gas
+$ kwa run --gas 100000000 testdata/bench.wasm fib 20
+6765
+```
+
+Each option takes a whole number of zero or more and may appear once; anything else is a usage
+error.
 
 ### `kwa script`
 
@@ -255,11 +275,12 @@ wasm-tools parse testdata/run.wat -o testdata/run.wasm
 
 ## Options
 
-There are no flags, environment variables or build options yet: nothing can be switched on or off.
+`kwa run` takes `--gas` and `--max-memory` (see [`kwa run`](#kwa-run)); they are off unless given.
+There are no environment variables or build options.
 
 ## Limits
 
-- Execution limits (memory and table sizes, call depth, no fuel, speed) are listed in
+- Execution limits (memory and table sizes, call depth, gas, speed) are listed in
   [execution.md](execution.md#limits).
 - `run` provides no imports yet.
 - `validate` stops at the first error of each file.

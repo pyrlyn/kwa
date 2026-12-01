@@ -2,8 +2,10 @@
 
 KWA executes a validated module with an interpreter written in Kotlin. This page covers the
 embedding API, how the interpreter works, how to run and test it, its speed and its limits. The
-design is recorded in [decision 0003](decisions/0003-interpreter.md) (the engine) and
-[decision 0004](decisions/0004-register-bytecode.md) (its register code).
+design is recorded in [decision 0003](decisions/0003-interpreter.md) (the engine),
+[decision 0004](decisions/0004-register-bytecode.md) (its register code) and
+[decision 0005](decisions/0005-operand-variants-and-limits.md) (constant operand forms, gas and the
+memory cap).
 
 ## What runs
 
@@ -40,6 +42,8 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | Type | Role |
 | --- | --- |
 | `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Not thread-safe. |
+| `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [Limits for guests](#limits-for-guests). `Store()` has no limits. |
+| `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
 | `ModuleInstance` | `exports`, `export(name)`, `invoke(name, arguments)`. |
@@ -81,6 +85,10 @@ usable, with whatever the guest wrote before it.
    | an operator, then `local.set x` (or `local.tee x`) | the operator writes `x` directly |
    | `local.get a`, `local.set b` | `move b, a` |
    | `i32.add` or `i32.sub` of a constant; `i64.add` or `i64.sub` of one that fits 32 bits | `i32.add_imm` / `i64.add_imm r, a, constant` |
+   | `mul`, `and`, `or`, `xor`, `shl`, `shr_s`, `shr_u` of an `i32` constant, or of an `i64` one that fits 32 bits | `i32.mul_imm r, a, constant` and so on; shift amounts are masked when compiled |
+   | an integer comparison with a constant, on either side | `i32.lt_s_imm r, a, constant` and so on; a constant on the left swaps the comparison (`lt` ↔ `gt`, `le` ↔ `ge`) |
+   | a comparison with a constant, then `br_if` or `if` | `br_i32_<cmp>_imm a, constant, target` / `br_i64_<cmp>_imm` |
+   | address, constant, `i32.store` or `i64.store` | `i32.store_imm address, constant, n` / `i64.store_imm` |
    | an `i32` or `i64` comparison (all ten of each), then `br_if` | `br_i32_<cmp> a, b, target` / `br_i64_<cmp>` |
    | an `i32` or `i64` comparison, then `if` | the negated compare-and-branch to `else` |
    | `i32.eqz` or `i64.eqz`, then `br_if` or `if` | `br_eqz` / `br_nez` / `br_i64_eqz` / `br_i64_nez` |
@@ -89,7 +97,10 @@ usable, with whatever the guest wrote before it.
    | `return` or the function's end with one result | `return_one r` |
 
    The other loads, stores and numeric operators have one generic instruction each (`load`,
-   `store`, `unary`, `binary`) that names the operator.
+   `store`, `unary`, `binary`) that names the operator. The `_imm` forms are wasm3's "constant
+   operand" variants; its "register" and "stack slot" variants need no counterpart here, because
+   every operand is already a frame register (decision 0005). A commutative operator with the
+   constant on the left (`2 * x`) is swapped so it gets the constant form too.
 5. **Branches.** There is no label stack at run time. A branch that carries values compiles to
    moves into the target block's result registers followed by a jump; a `br_if` that needs moves
    branches around them on the negated condition. `br_table` jumps through a table whose entries
@@ -103,6 +114,10 @@ usable, with whatever the guest wrote before it.
    the compiler computed, so the loop itself does no bounds checks of its own.
 7. **Traps.** Every trap is a Kotlin `Trap` exception thrown from the point of failure; it unwinds
    the interpreter, which is discarded.
+8. **Gas.** In a store with a gas limit, functions are compiled with a `gas n` instruction at the
+   start of every straight-line run of code: the function entry, every loop header, every label a
+   branch reaches, and the fall-through after every conditional branch. `n` is the number of Wasm
+   instructions in the run. Unmetered stores get code without `gas`, so they do not pay for it.
 
 Linear memory is one `ByteArray`; every access computes the effective address as an unsigned
 33-bit sum of the address register and the constant offset and checks it against the current size.
@@ -120,6 +135,34 @@ runner's entry point. Programs that do not call `instantiate` pay nothing for it
 The register code replaced the stack code of T01.3 behind the same API; there is no switch back.
 A function is compiled on its first call, and only then.
 
+## Limits for guests
+
+A `Store` takes `StoreLimits` (decision 0005); the CLI has `kwa run --gas` and `--max-memory`
+([usage](usage.md#kwa-run)).
+
+```kotlin
+val store = Store(StoreLimits(maxMemoryBytes = 16L * PAGE_SIZE, gas = 1_000_000))
+try {
+    store.instantiate(module).invoke("main")
+} catch (trap: Trap) {
+    if (trap.kind == TrapKind.OutOfGas) store.gas = 1_000_000 // refill and go on
+}
+```
+
+- **Gas.** Every Wasm instruction costs one unit. Gas is charged when a straight-line run of code
+  starts, for the whole run, so a run that would go below zero traps with `out of gas`
+  (`TrapKind.OutOfGas`) before any of it executes, and the gas left is then zero. A run left early
+  (by a branch, a `return` or a trap) has still paid for all of it, so the
+  charge can be a little more than the instructions executed, never less. A call charges the
+  callee's instructions on top of the caller's. Gas is per store: every instance and every
+  invocation in it draws from the same amount. `Store.gas` reads the rest and can refill it.
+- **Memory.** `maxMemoryBytes` caps every linear memory of the store. A memory that starts larger
+  fails to instantiate with `resource limit exceeded`; `memory.grow` past the cap returns -1, as
+  the specification allows. A cap below one page (64 KiB) still lets a one-page memory exist, with
+  only that many bytes, as wasm3 does for small devices: `memory.size` reports one page, an access
+  past the cap traps with `out of bounds memory access`, and the memory cannot grow.
+- Both default to no limit. Without gas, a guest that loops forever runs forever.
+
 ## Tests
 
 - Unit tests in `runtime/src/commonTest/kotlin/kwa/execution`: the numeric operators, including
@@ -129,8 +172,13 @@ A function is compiled on its first call, and only then.
   exact code of small functions, every fused instruction with both outcomes of every comparison,
   values kept alive across a write to their local, branches that carry values, loop parameters, an
   `if` without `else`, `br_table` stubs, skipped unreachable code, several results, calls, constants
-  beyond the register limit and the unsigned 33-bit address check. CLI tests for `run` and
-  `script` are in `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
+  beyond the register limit and the unsigned 33-bit address check. `OperandVariantsTest` runs
+  every constant operand form against the generic operators, with the constant on either side,
+  32-bit and too-large `i64` constants and masked shift amounts. `LimitsTest` pins the gas charge
+  of straight code, loops and fused compare-and-branch, the `out of gas` trap and refill, that
+  metered and unmetered code compute the same, and the memory cap, including a sub-page memory.
+  CLI tests for `run` (with `--gas` and `--max-memory`) and `script` are in
+  `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
   stack exhaustion, a missing import and a bad argument; and on `testdata/bench.wasm`, the
   [speed](#speed) fixture, with small inputs.
@@ -176,6 +224,34 @@ hyperfine -N -w 2 -r 10 \
 
 The other modules are the guests of the runtime research (task T22); they are not in the repository.
 
+### Constant operand forms and gas (T24)
+
+Same machine and method, measured on 2026-12-01. "T23" is the register code without constant operand
+forms; "T24" adds them; "T24, gas" is the same build with `--gas 10^18`, so every run is charged
+but none runs out. Pulley is Wasmtime 50.0.1 with `--target pulley64`, which also compiles the module
+on every run.
+
+| Workload | T23 | T24 | T24, gas | Pulley |
+| --- | --- | --- | --- | --- |
+| Counting loop, 10^8 iterations | 599 ± 5 ms | 637 ± 7 ms | 864 ± 6 ms | 714 ± 10 ms |
+| `fib(30)`, i32 | 95 ± 0 ms | 95 ± 1 ms | 103 ± 1 ms | 52 ± 0 ms |
+| `fib(35)`, i64 | 1005 ± 12 ms | 1055 ± 12 ms | 1169 ± 12 ms | 537 ± 10 ms |
+| BLAKE3, 1000 × 1 KiB | 105 ± 1 ms | 111 ± 1 ms | 110 ± 1 ms | 55 ± 0 ms |
+| JSON, 1000 parses | 238 ± 3 ms | 248 ± 4 ms | 261 ± 4 ms | 162 ± 4 ms |
+
+- The constant operand forms do not make these workloads faster; they are 0–6 % slower. A constant
+  was already a register of its own (decision 0004), read from the frame like any other operand, so
+  reading it from the code instead saves no work. What the forms do change is the dispatch: every
+  new case in the interpreter's `when` moved the whole loop. Nine layouts of the new cases were
+  measured (all in the `when`, none, the hot ones only, the rest specialized or generic); between
+  them the counting loop varied from 581 to 711 ms and BLAKE3 from 104 to 122 ms, although the loop
+  executes none of the new instructions. The layout kept is the most even one.
+- Gas costs 0–36 %: nothing measurable on BLAKE3, 5 % on JSON, 8–11 % on calls, 36 % on the
+  counting loop, whose 4 register instructions per iteration get two `gas` more: one at the loop
+  header and one after the conditional exit.
+- KWA's counting loop is faster than Pulley's; calls (`fib`) are about 2× behind, BLAKE3 2×,
+  JSON 1.5×.
+
 ## Limits
 
 | Limit | Value | Constant |
@@ -190,7 +266,8 @@ The other modules are the guests of the runtime research (task T22); they are no
 Other limits:
 
 - SIMD (`v128`) is not supported (task T11); such modules do not get past the decoder.
-- No fuel or time limit: a guest that loops forever runs forever (task T16).
+- Gas counts Wasm instructions, not time; there is no wall-clock or epoch interruption yet, and no
+  cap on tables (task T16).
 - One thread. A `Store` must not be used from two threads at once.
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).
