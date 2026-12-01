@@ -6,12 +6,11 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import platform.posix.O_CLOEXEC
-import platform.posix.O_NOFOLLOW
-import platform.posix.O_RDONLY
+import platform.linux.SYS_utimensat
 import platform.posix.S_IFBLK
 import platform.posix.S_IFCHR
 import platform.posix.S_IFDIR
@@ -19,23 +18,20 @@ import platform.posix.S_IFLNK
 import platform.posix.S_IFMT
 import platform.posix.S_IFREG
 import platform.posix.S_IFSOCK
-import platform.posix.close
 import platform.posix.fstat
 import platform.posix.futimens
 import platform.posix.link
 import platform.posix.lstat
-import platform.posix.lutimes
-import platform.posix.open
 import platform.posix.stat
+import platform.posix.syscall
 import platform.posix.timespec
-import platform.posix.timeval
 
 // Kotlin/Native's Linux bindings are built without _GNU_SOURCE, so they lack the *at calls and
 // the UTIME_ constants. These are the values of the Linux ABI (include/uapi/linux/stat.h).
 private const val LINUX_UTIME_NOW = (1L shl 30) - 1
 private const val LINUX_UTIME_OMIT = (1L shl 30) - 2
-
-private const val NANOSECONDS_PER_MICROSECOND = 1_000L
+private const val LINUX_AT_FDCWD = -100
+private const val LINUX_AT_SYMLINK_NOFOLLOW = 0x100
 
 private fun nanoseconds(time: timespec): Long = time.tv_sec * NANOSECONDS_PER_SECOND + time.tv_nsec
 
@@ -85,40 +81,20 @@ internal actual fun hostLink(
 ): Boolean = link(from, to) == 0
 
 /**
- * Without `utimensat`: a file or directory is opened and set with `futimens`, which keeps
- * nanoseconds; a symbolic link is set with `lutimes`, which keeps microseconds.
+ * `utimensat` through `syscall`, since the bindings lack the libc wrapper: nanoseconds for files,
+ * directories and symbolic links alike, and no need to open the file.
  */
 internal actual fun hostSetTimes(
     path: String,
     accessed: TimeChange,
     modified: TimeChange,
-): Boolean {
-    val current = hostStat(path, follow = false) ?: return false
-    if (current.type == FileType.SymbolicLink) {
-        return memScoped {
-            val times = allocArray<timeval>(TIME_COUNT)
-            val now = HostClock.now(ClockId.Realtime) ?: 0L
-            for ((index, pair) in listOf(accessed to current.accessed, modified to current.modified).withIndex()) {
-                val nanoseconds =
-                    when (val change = pair.first) {
-                        TimeChange.Keep -> pair.second
-                        TimeChange.Now -> now
-                        is TimeChange.At -> change.nanoseconds
-                    }
-                times[index].tv_sec = (nanoseconds / NANOSECONDS_PER_SECOND).convert()
-                times[index].tv_usec = (nanoseconds % NANOSECONDS_PER_SECOND / NANOSECONDS_PER_MICROSECOND).convert()
-            }
-            lutimes(path, times) == 0
-        }
+): Boolean =
+    memScoped {
+        val times = allocArray<timespec>(TIME_COUNT)
+        times[0].set(accessed, LINUX_UTIME_NOW, LINUX_UTIME_OMIT)
+        times[1].set(modified, LINUX_UTIME_NOW, LINUX_UTIME_OMIT)
+        syscall(SYS_utimensat.convert(), LINUX_AT_FDCWD, path.cstr.ptr, times, LINUX_AT_SYMLINK_NOFOLLOW) == 0L
     }
-    val fd = open(path, O_RDONLY or O_NOFOLLOW or O_CLOEXEC)
-    if (fd < 0) return false
-    try {
-        return hostSetFileTimes(fd, accessed, modified)
-    } finally {
-        close(fd)
-    }
-}
 
 internal actual fun hostSetFileTimes(
     fd: Int,

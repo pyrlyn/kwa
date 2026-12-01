@@ -17,8 +17,10 @@ Pull request: https://github.com/pyrlyn/kwa/pull/9
   test; a Rust guest (`testdata/wasi/guest`) with `scripts/wasi-guests.sh`; the official
   wasi-testsuite as the submodule `third_party/wasi-testsuite` with `scripts/wasi.py`; CI steps for
   both, against Wasmtime 50.0.1.
-- Two bugs found by the official tests and fixed, each covered by a unit test: `path_link` with a
-  trailing slash returned the wrong errno, and `path_symlink` accepted absolute targets.
+- Three bugs found by the official tests and fixed, each covered by a unit test: `path_link` with a
+  trailing slash returned the wrong errno, `path_symlink` accepted absolute targets, and on Linux
+  symbolic-link times lost their nanoseconds (`lutimes`; now `utimensat` through `syscall`, found by
+  CI's `rust/symlink_filestat`).
 - Sandbox escapes return `perm` instead of `notcapable`, found by comparing the Rust guest with
   Wasmtime (decision 0006).
 - Docs: `docs/wasi.md`, `docs/usage.md`, `docs/execution.md`, the README status,

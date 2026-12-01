@@ -156,7 +156,6 @@ and the Rust guest's output is identical to Wasmtime's.
   another process that replaces a directory inside the sandbox by a symbolic link between those two
   steps can redirect one call outside it. Guests alone cannot do this. Closing the gap needs
   `openat`-style resolution (`O_NOFOLLOW` at every step) and is left for later.
-- Symbolic-link times on Linux are set through `lutimes`, with microsecond precision.
 - `MemoryFileSystem` keeps each file in one array, so a file is at most about 2 GiB; times come
   from the clock it is given (0 when none is).
 - Windows is not built.

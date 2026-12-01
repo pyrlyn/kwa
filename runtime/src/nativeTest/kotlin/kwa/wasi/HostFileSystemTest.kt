@@ -100,6 +100,17 @@ class HostFileSystemTest {
         assertNotEquals(2_000_000_456, now.modified)
     }
 
+    /** A regression test: on Linux, link times were set with `lutimes` and lost the nanoseconds. */
+    @Test
+    fun linkTimesKeepNanosecondsAndDoNotFollow() {
+        files.symlink("missing", listOf("l"))
+        files.setTimes(listOf("l"), TimeChange.At(3_000_000_789), TimeChange.At(4_000_000_321))
+        val stat = files.stat(listOf("l"))
+        assertEquals(FileType.SymbolicLink, stat.type)
+        assertEquals(3_000_000_789, stat.accessed)
+        assertEquals(4_000_000_321, stat.modified)
+    }
+
     @Test
     fun linksCannotLeaveTheRoot() {
         files.createDirectory(listOf("d"))
