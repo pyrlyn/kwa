@@ -13,6 +13,17 @@ import platform.posix.fputs
 import platform.posix.fread
 import platform.posix.stderr
 import platform.posix.strerror
+import kwa.wasi.HostClock
+import kwa.wasi.HostFileSystem
+import kwa.wasi.HostOutput
+import kwa.wasi.HostRandom
+import kwa.wasi.HostStdin
+import kwa.wasi.WasiClock
+import kwa.wasi.WasiFileSystem
+import kwa.wasi.WasiInput
+import kwa.wasi.WasiOutput
+import kwa.wasi.WasiRandom
+import kwa.wasi.hostTerminals
 import kotlin.system.exitProcess
 
 internal const val INITIAL_BUFFER_BYTES = 65536
@@ -57,9 +68,23 @@ internal object PosixIo : CliIo {
         fputs(line + "\n", stderr)
     }
 
+    override val wasi: WasiHost = PosixWasiHost
+
     private fun lastError(): String = strerror(errno)?.toKString() ?: "error $errno"
 }
 
 fun main(args: Array<String>) {
     exitProcess(runCli(args.toList(), PosixIo))
+}
+
+/** The real host: the process's clocks, `/dev/urandom`, standard streams and directories. */
+internal object PosixWasiHost : WasiHost {
+    override val clock: WasiClock get() = HostClock
+    override val random: WasiRandom get() = HostRandom
+    override val stdin: WasiInput get() = HostStdin
+    override val stdout: WasiOutput get() = HostOutput.STANDARD_OUTPUT
+    override val stderr: WasiOutput get() = HostOutput.STANDARD_ERROR
+    override val terminals: Set<Int> by lazy { hostTerminals() }
+
+    override fun directory(path: String): WasiFileSystem = HostFileSystem(path)
 }

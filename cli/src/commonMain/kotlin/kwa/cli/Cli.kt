@@ -20,8 +20,6 @@ private const val COMMAND_VALIDATE = "validate"
 private const val COMMAND_RUN = "run"
 private const val COMMAND_SCRIPT = "script"
 
-/** `run <file> <export>` before the arguments of the call. */
-private const val RUN_FIXED_OPERANDS = 2
 private val HELP_FLAGS = setOf("-h", "--help", "help")
 
 private const val HEX_RADIX = 16
@@ -33,17 +31,28 @@ internal val USAGE =
     Commands:
       inspect <file.wasm>       Decode a module and print its exports, one per line.
       validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
-      run [--gas <n>] [--max-memory <bytes>] <file.wasm> <export> [argument...]
+      run [option...] <file.wasm> [-- argument...]
+                                Run a WASI command: call _start with the arguments and
+                                exit with the status the guest passes to proc_exit.
+      run [option...] <file.wasm> <export> [number...]
                                 Instantiate a module and call an exported function with
                                 the given numbers; print each result on its own line.
-                                --gas allows n Wasm instructions, then traps; --max-memory
-                                caps each linear memory.
       script <file>             Run a test script written by scripts/spec.py.
       help                      Print this text.
 
+    Options of run:
+      --gas <n>                 Allow n Wasm instructions, then trap.
+      --max-memory <bytes>      Cap each linear memory.
+    WASI preview 1 options of run (the guest sees nothing else of the host):
+      --dir HOST[::GUEST]       Give the guest the host directory HOST as GUEST.
+      --memdir [HOST::]GUEST    Give it an in-memory directory GUEST, empty or a copy of
+                                HOST; what the guest writes there is discarded.
+      --env KEY=VALUE           Set an environment variable of the guest.
+
     Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
     or (validate, run) is not a valid one, if the module cannot be instantiated, if the
-    call traps or if a script command fails, 2 on a usage error.
+    call traps or if a script command fails, 2 on a usage error. A WASI command exits
+    with the status it passes to proc_exit.
     """.trimIndent()
 
 internal class FileReadException(
@@ -58,6 +67,9 @@ internal interface CliIo {
     fun out(line: String)
 
     fun err(line: String)
+
+    /** The host a WASI guest of `kwa run` sees. */
+    val wasi: WasiHost
 }
 
 internal fun runCli(
@@ -73,16 +85,7 @@ internal fun runCli(
         }
         command == COMMAND_INSPECT && operands.size == 1 -> inspect(operands.single(), io)
         command == COMMAND_VALIDATE && operands.isNotEmpty() -> validate(operands, io)
-        command == COMMAND_RUN -> {
-            val options = parseRunOptions(operands)
-            if (options == null || options.rest.size < RUN_FIXED_OPERANDS) {
-                io.err(USAGE)
-                EXIT_USAGE
-            } else {
-                val rest = options.rest
-                runExport(rest[0], rest[1], rest.drop(RUN_FIXED_OPERANDS), io, options.limits)
-            }
-        }
+        command == COMMAND_RUN && operands.isNotEmpty() -> runModule(operands, io)
         command == COMMAND_SCRIPT && operands.size == 1 -> runScript(operands.single(), io)
         else -> {
             io.err(USAGE)

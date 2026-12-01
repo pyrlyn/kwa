@@ -10,7 +10,6 @@ Critical path, in order:
 - T02 — Linear memory management
 - T03 — Stack and locals
 - T04 — Direct and indirect calls
-- T05 — WASI syscalls
 - T06 — GC integration
 - T07 — Object model
 - T08 — Strings and arrays
@@ -28,5 +27,6 @@ Additional items:
 - T17 — AOT compilation
 - T18 — JIT compilation
 - T19 — Performance profiling
-- T20 — Component Model and WIT
+- T20 — Component Model and WIT (then WASI 0.2 and `wasi:http`; the steps are in
+  [docs/wasi.md](docs/wasi.md#preview-2-the-component-model-and-wasihttp))
 - T21 — Reference types and multi-memory

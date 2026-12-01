@@ -1,0 +1,13 @@
+args: ["a", "b"]
+GREETING=hello
+environment: ["GREETING", "X"]
+stdin: "HI THERE\n"
+realtime after 2020: true
+random bytes vary: true
+monotonic: true
+input.txt: 2 lines, 3 words
+report: "report\nappended\n"
+report size: 16
+out: ["renamed.txt"]
+outside: permission denied
+/etc/passwd: entity not found

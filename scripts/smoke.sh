@@ -112,7 +112,7 @@ expect_in run-out-of-bounds err "trap: out of bounds memory access"
 run run-exhaustion "$EXIT_FAILURE" run "$root/testdata/run.wasm" fac 1000000
 expect_in run-exhaustion err "trap: call stack exhausted"
 
-# `run` provides no imports yet.
+# `run` provides only the WASI imports.
 run run-unlinkable "$EXIT_FAILURE" run "$root/testdata/exports.wasm" add 1 2
 expect_in run-unlinkable err "cannot link: unknown import: env.log"
 
@@ -136,6 +136,31 @@ run memory-capped "$EXIT_OK" run --max-memory 100 "$root/testdata/run.wasm" byte
 expect_in memory-capped out "119"
 run memory-past-cap "$EXIT_FAILURE" run --max-memory 100 "$root/testdata/run.wasm" byte 100
 expect_in memory-past-cap err "trap: out of bounds memory access"
+
+# A WASI command: _start runs, the status comes from proc_exit (here argc, the program included).
+HELLO_ARGC=3
+run wasi-hello "$HELLO_ARGC" run "$root/testdata/wasi/hello.wasm" -- a b
+printf 'hello, wasi\n' | diff -u - "$work/wasi-hello.out" >&2 || fail "wasi-hello: output differs"
+expect_empty wasi-hello err
+
+# A host directory: the guest copies in.txt to standard output and to copy.txt.
+mkdir "$work/dir"
+echo "smoke text" >"$work/dir/in.txt"
+run wasi-dir "$EXIT_OK" run --dir "$work/dir::/data" "$root/testdata/wasi/copy.wasm"
+expect_in wasi-dir out "smoke text"
+cmp -s "$work/dir/in.txt" "$work/dir/copy.txt" || fail "wasi-dir: copy.txt differs from in.txt"
+
+# The same in memory: the copy stays inside kwa.
+rm "$work/dir/copy.txt"
+run wasi-memdir "$EXIT_OK" run --memdir "$work/dir::/data" "$root/testdata/wasi/copy.wasm"
+expect_in wasi-memdir out "smoke text"
+[ ! -e "$work/dir/copy.txt" ] || fail "wasi-memdir: the guest wrote to the host directory"
+
+run wasi-no-start "$EXIT_FAILURE" run "$root/testdata/run.wasm"
+expect_in wasi-no-start err "_start"
+
+run wasi-bad-env "$EXIT_USAGE" run --env NOVALUE "$root/testdata/wasi/hello.wasm"
+expect_in wasi-bad-env err "KEY=VALUE"
 
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2

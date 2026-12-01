@@ -8,6 +8,8 @@ import kotlin.test.assertTrue
 private class RecordingIo(
     private val files: Map<String, ByteArray> = emptyMap(),
 ) : CliIo {
+    override val wasi: WasiHost = TestWasiHost()
+
     val out = mutableListOf<String>()
     val err = mutableListOf<String>()
 
@@ -197,7 +199,8 @@ class RunTest {
             listOf("run", "--gas", "-1", "add.wasm", "add"),
             listOf("run", "--gas", "1", "--gas", "2", "add.wasm", "add"),
             listOf("run", "--fuel", "1", "add.wasm", "add"),
-            listOf("run", "--gas", "1", "add.wasm"),
+            // Without an export the module runs as a WASI command; with no module at all it is a usage error.
+            listOf("run", "--gas", "1"),
         )) {
             val io = RecordingIo(mapOf("add.wasm" to ADD_MODULE))
             assertEquals(EXIT_USAGE, runCli(args, io), args.toString())

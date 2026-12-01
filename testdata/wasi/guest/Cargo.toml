@@ -1,0 +1,18 @@
+# A WASI preview 1 command that exercises what a typical Rust program uses: arguments,
+# environment, standard streams, files and directories in a preopen, clocks, random bytes and the
+# exit status. scripts/wasi-guests.sh builds it and compares `kwa run` with `wasmtime run`; the
+# built module is testdata/wasi/guest.wasm. No dependencies, so it builds offline.
+[package]
+name = "kwa-wasi-guest"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
+
+[workspace]
