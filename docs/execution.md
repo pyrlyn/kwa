@@ -1,8 +1,9 @@
 # Execution
 
 KWA executes a validated module with an interpreter written in Kotlin. This page covers the
-embedding API, how the interpreter works, how to run and test it, and its limits. The design is
-recorded in [decision 0003](decisions/0003-interpreter.md).
+embedding API, how the interpreter works, how to run and test it, its speed and its limits. The
+design is recorded in [decision 0003](decisions/0003-interpreter.md) (the engine) and
+[decision 0004](decisions/0004-register-bytecode.md) (its register code).
 
 ## What runs
 
@@ -55,29 +56,60 @@ usable, with whatever the guest wrote before it.
 
 ## How it works
 
-1. **Compilation.** The first call of a function compiles its instruction list into a flat
-   `IntArray`: an opcode followed by its immediates. The matching `else` and `end` of every
-   `block`, `loop` and `if` are resolved to code positions once, so the interpreter never searches
-   for them. 64-bit constants go into a side pool. The compiler also bounds, from the instructions,
-   how many operands and labels the function can have open at once.
-2. **Slots.** Every value lives in a 64-bit `Long` slot: `i32` and `f32` as their 32 bits
-   sign-extended, `i64` and `f64` as their bits, a reference as an index into the store (a function
-   address or an extern handle) or `-1` for null. Reinterpretations are therefore free, and floats
-   are never boxed.
-3. **Stacks.** One `Interpreter` serves one call from the host. It owns a value stack (each frame's
-   locals, then its operands), a label stack (for each open block: the height a branch restores,
-   how many values it carries and where it continues) and a call stack. A guest-to-guest call
-   pushes a frame and stays in the same loop, so deep guest recursion does not consume the native
-   stack. On entry to a function the stacks are grown to the bounds the compiler computed, so the
-   loop itself does no bounds checks of its own.
-4. **Branches.** `br n` copies the label's values down to its height, pops `n + 1` labels and jumps.
-   A loop's label continues at the `loop` instruction, which pushes the label again. The function
-   body has a label of its own whose continuation is the final `return`.
-5. **Traps.** Every trap is a Kotlin `Trap` exception thrown from the point of failure; it unwinds
+1. **Compilation.** The first call of a function translates its stack code into register code: a
+   flat `IntArray` in which each instruction is an opcode followed by its operands, and an operand
+   is a register (a slot of the frame), a constant, or a code position. Wasm's operand stack
+   disappears: its height at every instruction is known from validation, so the value at height `h`
+   gets a register of its own, and the compiler resolves every stack access to a register. The
+   design is recorded in [decision 0004](decisions/0004-register-bytecode.md).
+2. **Frames.** A frame's registers are, in order: the parameters, the other locals, the function's
+   constants (up to 64 distinct ones, copied in on entry), and one register per operand stack
+   height. Every value is a 64-bit `Long`: `i32` and `f32` as their 32 bits sign-extended, `i64` and
+   `f64` as their bits, a reference as an index into the store (a function address or an extern
+   handle) or `-1` for null. Reinterpretations are therefore free, and floats are never boxed.
+3. **No copies for reads.** `local.get` and constants emit nothing: the instruction that uses the
+   value reads the local's or the constant's register directly. The compiler keeps, for each value on
+   its model of the stack, the register that holds it. Before a local is written while an older read
+   of it is still on the stack, that value is first copied to its own register. At every point where
+   control flow merges (block, loop and `if` entry, `else`, `end`) all values are in their own
+   registers, so every path agrees on where each value is.
+4. **Fused instructions.** Common sequences become one instruction:
+
+   | Stack code | Register instruction |
+   | --- | --- |
+   | `local.get a`, `local.get b`, `i32.add` | `i32.add r, a, b` (every operator reads registers) |
+   | an operator, then `local.set x` (or `local.tee x`) | the operator writes `x` directly |
+   | `local.get a`, `local.set b` | `move b, a` |
+   | `i32.add` or `i32.sub` of a constant; `i64.add` or `i64.sub` of one that fits 32 bits | `i32.add_imm` / `i64.add_imm r, a, constant` |
+   | an `i32` or `i64` comparison (all ten of each), then `br_if` | `br_i32_<cmp> a, b, target` / `br_i64_<cmp>` |
+   | an `i32` or `i64` comparison, then `if` | the negated compare-and-branch to `else` |
+   | `i32.eqz` or `i64.eqz`, then `br_if` or `if` | `br_eqz` / `br_nez` / `br_i64_eqz` / `br_i64_nez` |
+   | address, `i32.load offset=n` (also `i64.load`, `i32.load8_u`) | `i32.load r, address, n` |
+   | address, value, `i32.store offset=n` (also `i64.store`, `i32.store8`) | `i32.store address, value, n` |
+   | `return` or the function's end with one result | `return_one r` |
+
+   The other loads, stores and numeric operators have one generic instruction each (`load`,
+   `store`, `unary`, `binary`) that names the operator.
+5. **Branches.** There is no label stack at run time. A branch that carries values compiles to
+   moves into the target block's result registers followed by a jump; a `br_if` that needs moves
+   branches around them on the negated condition. `br_table` jumps through a table whose entries
+   point at the target or at a short move-and-jump stub. Code after an unconditional branch,
+   `return` or `unreachable` is not compiled.
+6. **Calls.** A call's arguments sit in consecutive registers at the top of the caller's frame; that
+   register becomes the callee's frame base, so the arguments are its parameters without a copy, and
+   the callee returns its results at its base. One `Interpreter` serves one call from the host and
+   keeps all frames on one value stack, with an explicit call stack, so deep guest recursion does
+   not consume the native stack. On entry to a function the value stack is grown to the frame size
+   the compiler computed, so the loop itself does no bounds checks of its own.
+7. **Traps.** Every trap is a Kotlin `Trap` exception thrown from the point of failure; it unwinds
    the interpreter, which is discarded.
 
 Linear memory is one `ByteArray`; every access computes the effective address as an unsigned
-33-bit sum and checks it against the current size. `memory.grow` copies the array.
+33-bit sum of the address register and the constant offset and checks it against the current size.
+`memory.grow` copies the array.
+
+`disassemble(CompiledFunction)` (internal) prints the register code one instruction per line, as
+`position: name operands`; the unit tests use it to pin the translation.
 
 ## Turning it on and off
 
@@ -85,15 +117,23 @@ Execution is part of the runtime library and always available; there is no flag.
 line it is reached through `kwa run` (see [usage](usage.md#kwa-run)) and `kwa script`, the test
 runner's entry point. Programs that do not call `instantiate` pay nothing for it.
 
+The register code replaced the stack code of T01.3 behind the same API; there is no switch back.
+A function is compiled on its first call, and only then.
+
 ## Tests
 
 - Unit tests in `runtime/src/commonTest/kotlin/kwa/execution`: the numeric operators, including
   the edge cases of division, truncation, rounding, NaN payloads and unsigned conversion
   (`NumericsTest`), and control flow, calls, memory, tables, globals, linking, the start function
-  and host functions (`InterpreterTest`). CLI tests for `run` and `script` are in
-  `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
+  and host functions (`InterpreterTest`), and the register translation (`RegisterCodeTest`): the
+  exact code of small functions, every fused instruction with both outcomes of every comparison,
+  values kept alive across a write to their local, branches that carry values, loop parameters, an
+  `if` without `else`, `br_table` stubs, skipped unreachable code, several results, calls, constants
+  beyond the register limit and the unsigned 33-bit address check. CLI tests for `run` and
+  `script` are in `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
-  stack exhaustion, a missing import and a bad argument.
+  stack exhaustion, a missing import and a bad argument; and on `testdata/bench.wasm`, the
+  [speed](#speed) fixture, with small inputs.
 - `scripts/spec.py` runs every executing command of the official core tests (`assert_return`,
   `assert_trap`, `assert_exhaustion`, `assert_unlinkable`, `assert_uninstantiable`, `action`,
   `register`) and prints pass and fail counts per script; see [usage](usage.md#official-core-tests).
@@ -104,6 +144,38 @@ scripts/smoke.sh cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 scripts/spec.py cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
+## Speed
+
+Measured on an Apple M3 Max with [hyperfine](https://github.com/sharkdp/hyperfine) (`-N -w 2 -r 10`),
+`kwa run` of the release executable, wall time of the whole process (mean ± σ). "Stack code" is the
+interpreter of T01.3 (pull request #5, commit `8aadbef`); "register code" is this one.
+
+| Workload | Stack code | Register code | Speed-up |
+| --- | --- | --- | --- |
+| Counting loop, 10^8 iterations (`testdata/bench.wasm`, `loop`) | 4544 ± 21 ms | 602 ± 17 ms | 7.6× |
+| `fib(30)`, i32, 1.3 million calls (`testdata/bench.wasm`, `fib`) | 220 ± 9 ms | 95 ± 2 ms | 2.3× |
+| `fib(35)`, i64, 30 million calls (the research fib module) | 2409 ± 34 ms | 1006 ± 27 ms | 2.4× |
+| BLAKE3, 1000 × 1 KiB (Zig module) | 322 ± 16 ms | 105 ± 5 ms | 3.1× |
+| JSON, 1000 parses (Zig module) | 715 ± 32 ms | 230 ± 5 ms | 3.1× |
+| Cold start, `noop` of the fib module | 4.7 ± 0.3 ms | 5.2 ± 0.6 ms | same within noise |
+
+The loop runs 12 Wasm instructions per iteration, which the compiler turns into 4 register
+instructions (`br_eqz`, `i32.add`, `i32.add_imm`, `br`): about 2.0 billion Wasm instructions a second,
+against 264 million before. For comparison, Wasmtime 50.0.1's Pulley interpreter
+(`--target pulley64`) on the same machine and day: `fib(35)` 537 ms, BLAKE3 62 ms, JSON 175 ms, so
+KWA is now 1.3–1.9× behind Pulley, against 4.1–5.2× with the stack code.
+
+To repeat the first two rows:
+
+```sh
+wasm-tools parse testdata/bench.wat -o testdata/bench.wasm   # only after editing bench.wat
+hyperfine -N -w 2 -r 10 \
+  "cli/build/bin/macosArm64/releaseExecutable/kwa.kexe run testdata/bench.wasm loop 100000000" \
+  "cli/build/bin/macosArm64/releaseExecutable/kwa.kexe run testdata/bench.wasm fib 30"
+```
+
+The other modules are the guests of the runtime research (task T22); they are not in the repository.
+
 ## Limits
 
 | Limit | Value | Constant |
@@ -113,6 +185,7 @@ scripts/spec.py cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 | Nested guest calls in one invocation | 100 000, then `call stack exhausted` | `MAX_CALL_DEPTH` |
 | Value stack of one invocation | 4 Mi slots (32 MiB), then `call stack exhausted` | `MAX_STACK_SLOTS` |
 | Host functions re-entering the engine | 100 nested invocations | `MAX_NESTED_INVOCATIONS` |
+| Constants of one function kept in registers | 64 distinct values; further ones are loaded from a pool by a `const` instruction where they are used | `MAX_CONSTANT_REGISTERS` |
 
 Other limits:
 
@@ -121,8 +194,7 @@ Other limits:
 - One thread. A `Store` must not be used from two threads at once.
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).
-- Speed: a plain `switch` interpreter over 64-bit slots. On an M3 Max a counting loop runs about
-  270 million instructions a second, and `fib(30)` (1.3 million calls) takes 0.2 s. AOT and JIT are
-  tasks T17 and T18.
+- Speed: see [Speed](#speed). Dispatch is still one `when` over the opcode (Kotlin/Native has no
+  guaranteed tail calls or computed goto). AOT and JIT are tasks T17 and T18.
 - `kwa run` provides no imports (WASI is task T05), takes only numeric arguments and prints floats
   in Kotlin's notation.
