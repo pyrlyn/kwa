@@ -29,8 +29,8 @@ Pull request: (opened after this file; see the next commit)
 - `./gradlew check`: 200 unit tests pass on macOS arm64 (23 new in `RegisterCodeTest`).
 - `scripts/smoke.sh` passes, with 2 new checks on `testdata/bench.wasm`.
 - `scripts/spec.py`: 0 failures; the per-script output is identical to T01.3's. Execution: 25 241
-  commands (21 453 `assert_return`, 2 354 `assert_trap`, 83 `assert_unlinkable`, 34
-  `assert_uninstantiable`, 21 `register`, 1 126 `module`, and the rest).
+  commands (21 453 `assert_return`, 2 354 `assert_trap`, 15 `assert_exhaustion`, 83
+  `assert_unlinkable`, 34 `assert_uninstantiable`, 155 `action`, 21 `register`, 1 126 `module`).
 - Speed on an M3 Max, hyperfine, mean of 10 runs, stack code → register code: counting loop
   (10^8 iterations) 4544 → 602 ms (7.6×), `fib(30)` 220 → 95 ms (2.3×), `fib(35)` 2409 → 1006 ms
   (2.4×), BLAKE3 322 → 105 ms (3.1×), JSON 715 → 230 ms (3.1×), cold start unchanged within noise.
