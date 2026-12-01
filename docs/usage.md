@@ -1,7 +1,8 @@
 # Building and using KWA
 
-KWA is between Phase 0 and Phase 1 of the [roadmap](../README.md#phased-roadmap): it decodes and
-validates a WebAssembly module and prints its exports. It does not execute anything yet.
+KWA is in Phase 1 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
+WebAssembly 2.0 modules (without SIMD) with an interpreter. How execution works is in
+[execution.md](execution.md).
 
 ## Requirements
 
@@ -31,6 +32,10 @@ is an ordinary native binary and can be renamed or copied anywhere.
 ```text
 kwa inspect <file.wasm>       Decode a module and print its exports, one per line.
 kwa validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
+kwa run <file.wasm> <export> [argument...]
+                              Instantiate a module and call an exported function with
+                              the given numbers; print each result on its own line.
+kwa script <file>             Run a test script written by scripts/spec.py.
 kwa help                      Print the usage text (also --help and -h).
 ```
 
@@ -84,12 +89,51 @@ valid.
 - `invalid module` comes from the validator: the file is a module that breaks a typing rule. The
   message starts with the place (a function and an instruction number, a global, a segment, …).
 
+### `kwa run`
+
+Decodes, validates and instantiates the module (its start function runs), then calls the exported
+function with the arguments and prints each result on its own line:
+
+```console
+$ kwa run testdata/run.wasm fac 20
+2432902008176640000
+$ kwa run testdata/run.wasm swap 1.5 2.5
+2.5
+1.5
+$ kwa run testdata/run.wasm div 7 0
+kwa: testdata/run.wasm: trap: integer divide by zero
+```
+
+- Arguments are parsed by the parameter types. Integers may be written signed or unsigned
+  (`-1` and `4294967295` are the same `i32`); floats use Kotlin's notation (`1.5`, `1e10`, `NaN`,
+  `Infinity`). Reference parameters cannot be passed.
+- Results: integers are printed signed, floats in Kotlin's notation, references as `ref.null func`,
+  `ref.func`, `ref.null extern` or `ref.extern`.
+- No imports are provided yet, so a module that imports anything fails with
+  `cannot link: unknown import: <module>.<name>` (WASI is task T05).
+- A trap ends the call with `kwa: <file>: trap: <reason>` and exit status 1. The reasons are those
+  of the official tests: `unreachable`, `integer divide by zero`, `integer overflow`,
+  `invalid conversion to integer`, `out of bounds memory access`, `out of bounds table access`,
+  `undefined element`, `uninitialized element`, `indirect call type mismatch`,
+  `call stack exhausted`.
+- A wrong number of arguments or one that does not parse is a usage error (exit status 2).
+
+### `kwa script`
+
+The execution half of the [official core tests](#official-core-tests). `scripts/spec.py` writes one
+text file per `.wast` script, one command per line, and `kwa script` runs them in one store so that
+registered modules stay linked. It prints `<line> ok` or `<line> fail <reason>` for every command
+and exits with 1 if any failed. The format is described at the top of
+`cli/src/commonMain/kotlin/kwa/cli/Script.kt`; it is an internal interface between the two, not a
+stable one. The host module `spectest` of the reference interpreter (`print*`, `global_*`,
+`table`, `memory`) is built in.
+
 ### Exit status
 
 | Status | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | A file cannot be read, is not a well-formed binary module or, for `validate`, is not a valid one. |
+| 1 | A file cannot be read, is not a well-formed binary module or, for `validate` and `run`, is not a valid one; `run` cannot link the module or the call traps; a `script` command fails. |
 | 2 | Usage error: unknown command or wrong number of arguments. |
 
 Results go to standard output. Errors go to standard error, prefixed with `kwa:`.
@@ -124,11 +168,24 @@ git submodule update --init
 ```
 
 `scripts/spec.py` converts every `.wast` script of `third_party/spec/test/core` with
-`wasm-tools json-from-wast` and runs the binary modules through `kwa validate`:
+`wasm-tools json-from-wast`, runs the binary modules through `kwa validate`, and runs the commands
+that execute code through `kwa script`. It prints the execution results per script, then a summary:
 
 ```console
 $ scripts/spec.py cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
- 23998 not run: needs execution
+execution, per script: passed failed script
+   259      0 address.wast
+    73      0 align.wast
+   …
+    50      0 unwind.wast
+   155 executed: action
+    15 executed: assert_exhaustion
+ 21453 executed: assert_return
+  2354 executed: assert_trap
+    34 executed: assert_uninstantiable
+    83 executed: assert_unlinkable
+  1126 executed: module
+    21 executed: register
    581 not run: text format
   1477 passed: assert_invalid
    719 passed: assert_malformed
@@ -146,13 +203,22 @@ spec: ok
 | `assert_invalid` | `invalid module` |
 | `assert_malformed` with a binary module | `malformed module` |
 
-Only the class of the answer is compared, not the wording of the message. The script exits with 1
-and lists each mismatch as `FAIL <script>:<line>: …` when an answer differs, when `kwa` gives no
-answer for a file (a crash), or when a script cannot be converted.
+Only the class of the answer is compared, not the wording of the message.
 
-Not run, and counted in the summary: `assert_malformed` with a module in the text format, because
-KWA has no text parser, and the commands that execute code (`assert_return`, `assert_trap`, …),
-because there is no interpreter yet.
+The execution pass runs, in script order: `module` (instantiate; it becomes the current module),
+`register`, `action`, `assert_return` (results compared bit for bit; `nan:canonical` and
+`nan:arithmetic` by NaN class), `assert_trap` and `assert_exhaustion` (the call must trap with the
+expected message), `assert_unlinkable` (a link error) and `assert_uninstantiable` (a trap during
+instantiation). A message matches when it starts with the expected text, or when the expected text
+starts with the trap's own reason (the tests sometimes add a detail, as in
+`uninitialized element 2`).
+
+The script exits with 1 and lists each mismatch as `FAIL <script>:<line>: …` when an answer
+differs, when `kwa` gives no answer for a file or command (a crash), when a script takes longer
+than 600 seconds, or when a script cannot be converted.
+
+Not run, and counted in the summary: `assert_malformed` with a module in the text format (581
+commands), because KWA has no text parser.
 
 Options:
 
@@ -172,7 +238,8 @@ CI uses `wasm-tools` 1.263.0; another version may convert the scripts differentl
 
 ### Fixtures
 
-`testdata/exports.wasm` and `testdata/invalid.wasm` are built from the `.wat` files next to them and
+`testdata/exports.wasm`, `testdata/invalid.wasm` and `testdata/run.wasm` are built from the `.wat`
+files next to them and
 committed, so the build and the unit tests need no WebAssembly tooling. After editing a `.wat`,
 rebuild the binary with [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools) and update
 the expectations that depend on it (for `exports`: `testdata/exports.inspect.txt` and the snapshot
@@ -181,6 +248,7 @@ in `ModuleDecoderTest`):
 ```sh
 wasm-tools parse testdata/exports.wat -o testdata/exports.wasm
 wasm-tools parse testdata/invalid.wat -o testdata/invalid.wasm
+wasm-tools parse testdata/run.wat -o testdata/run.wasm
 ```
 
 `wasm-tools parse` does not validate, which is what lets it build the invalid fixture.
@@ -191,7 +259,9 @@ There are no flags, environment variables or build options yet: nothing can be s
 
 ## Limits
 
-- There is no `run`: nothing is executed yet.
+- Execution limits (memory and table sizes, call depth, no fuel, speed) are listed in
+  [execution.md](execution.md#limits).
+- `run` provides no imports yet.
 - `validate` stops at the first error of each file.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [decoder.md](decoder.md) are decoded. A module that uses anything

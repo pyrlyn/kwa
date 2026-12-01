@@ -90,6 +90,35 @@ run validate-mixed "$EXIT_FAILURE" validate "$root/testdata/exports.wat" "$root/
 expect_in validate-mixed err "malformed module: magic header not detected"
 expect_in validate-mixed out "testdata/exports.wasm: valid"
 
+run run-fac "$EXIT_OK" run "$root/testdata/run.wasm" fac 20
+expect_in run-fac out "2432902008176640000"
+expect_empty run-fac err
+
+# Multi-value results, one per line, in order.
+run run-swap "$EXIT_OK" run "$root/testdata/run.wasm" swap 1.5 2.5
+printf '2.5\n1.5\n' | diff -u - "$work/run-swap.out" >&2 || fail "run-swap: output differs"
+
+# The data segment wrote "kwa" at address 0.
+run run-byte "$EXIT_OK" run "$root/testdata/run.wasm" byte 1
+expect_in run-byte out "119"
+
+run run-trap "$EXIT_FAILURE" run "$root/testdata/run.wasm" div 7 0
+expect_in run-trap err "trap: integer divide by zero"
+expect_empty run-trap out
+
+run run-out-of-bounds "$EXIT_FAILURE" run "$root/testdata/run.wasm" byte 65536
+expect_in run-out-of-bounds err "trap: out of bounds memory access"
+
+run run-exhaustion "$EXIT_FAILURE" run "$root/testdata/run.wasm" fac 1000000
+expect_in run-exhaustion err "trap: call stack exhausted"
+
+# `run` provides no imports yet.
+run run-unlinkable "$EXIT_FAILURE" run "$root/testdata/exports.wasm" add 1 2
+expect_in run-unlinkable err "cannot link: unknown import: env.log"
+
+run run-bad-argument "$EXIT_USAGE" run "$root/testdata/run.wasm" fac x
+expect_in run-bad-argument err "is not a i64"
+
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2
     exit "$EXIT_FAILURE"

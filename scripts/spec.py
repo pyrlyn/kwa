@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Run the official WebAssembly core tests through `kwa validate`.
+"""Run the official WebAssembly core tests through `kwa validate` and `kwa script`.
 
 Each `.wast` script of third_party/spec/test/core is converted with `wasm-tools json-from-wast`
-into its modules and a list of commands. This runner checks the commands that are about decoding
-and validation:
+into its modules and a list of commands. The runner checks them in two passes.
+
+Decoding and validation, through `kwa validate`:
 
     module, assert_unlinkable, assert_uninstantiable   the module must be valid
     assert_invalid                                     the decoder accepts it, the validator rejects it
     assert_malformed (binary)                          the decoder rejects it
 
-Text-format `assert_malformed` modules need a text parser, which kwa does not have, and the
-commands that execute code (assert_return, assert_trap, ...) need an interpreter; both are counted
-and reported, not run.
+Execution, through `kwa script`: the commands of one script are written, in order, to a text file
+(the format is described in cli/src/commonMain/kotlin/kwa/cli/Script.kt) and run in one process:
+
+    module, register, action
+    assert_return, assert_trap, assert_exhaustion, assert_unlinkable, assert_uninstantiable
+
+Text-format `assert_malformed` modules need a text parser, which kwa does not have; they are counted
+and reported, not run. The pass and fail counts of the execution pass are printed per script.
 
 usage: scripts/spec.py <path-to-kwa> [--wasm-tools PATH] [--keep DIR] [name.wast ...]
 """
@@ -39,6 +45,24 @@ VALID = "valid"
 INVALID = "invalid"
 MALFORMED = "malformed"
 NO_VERDICT = "no verdict"
+
+# The commands `kwa script` runs, in the order of the script.
+EXECUTED = (
+    "module",
+    "register",
+    "action",
+    "assert_return",
+    "assert_trap",
+    "assert_exhaustion",
+    "assert_unlinkable",
+    "assert_uninstantiable",
+)
+
+# One script must finish within this many seconds; the slowest official one takes a few.
+SCRIPT_TIMEOUT_SECONDS = 600
+
+NONE = "-"
+SCRIPT_FILE = "commands.kwa"
 
 # What each checked command expects of its module.
 EXPECTED = {
@@ -126,6 +150,78 @@ def verdicts(kwa, work, paths):
     return {path: found.get(path, NO_VERDICT) for path in paths}
 
 
+def hexed(text):
+    """A name, path or message as `kwa script` takes it: hex-encoded UTF-8, `-` when absent."""
+    return text.encode().hex() if text else NONE
+
+
+def value(item):
+    """`<type>:<bits>`; an expected reference without a value matches any non-null one."""
+    return f"{item['type']}:{item.get('value', '*')}"
+
+
+def action_fields(action):
+    fields = [action["type"], hexed(action.get("module")), hexed(action["field"])]
+    if action["type"] == "invoke":
+        fields += [value(argument) for argument in action.get("args", [])]
+    return fields
+
+
+def script_line(command, script_dir):
+    """The `kwa script` line for one command, or None when it is not executed."""
+    kind = command["type"]
+    line = str(command["line"])
+
+    def module_path():
+        return hexed(str(script_dir / command.get("binary_filename", command["filename"])))
+
+    if kind == "module":
+        return ["module", line, hexed(command.get("name")), module_path()]
+    if kind == "register":
+        return ["register", line, hexed(command["as"]), hexed(command.get("name"))]
+    if kind == "action":
+        return ["action", line, *action_fields(command["action"])]
+    if kind == "assert_return":
+        return ["assert_return", line, *action_fields(command["action"]), "=", *map(value, command["expected"])]
+    if kind in ("assert_trap", "assert_exhaustion"):
+        if "action" not in command:  # a module whose instantiation traps
+            return ["assert_uninstantiable", line, module_path(), hexed(command["text"])]
+        return [kind, line, *action_fields(command["action"]), "=", hexed(command["text"])]
+    if kind in ("assert_unlinkable", "assert_uninstantiable"):
+        return [kind, line, module_path(), hexed(command["text"])]
+    return None
+
+
+def is_text_module(command):
+    return "filename" in command and "binary_filename" not in command and command.get("module_type") == "text"
+
+
+def execute(kwa, work, script_dir, lines):
+    """Run one script's commands; return {line: None if it passed, else the reason}."""
+    script = work / script_dir / SCRIPT_FILE
+    script.write_text("".join(" ".join(fields) + "\n" for fields in lines))
+    expected = [fields[1] for fields in lines]
+    try:
+        result = subprocess.run(
+            [kwa, "script", str(script)],
+            cwd=work,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return {line: f"no result: timed out after {SCRIPT_TIMEOUT_SECONDS} s" for line in expected}
+    outcome = {}
+    for output in result.stdout.splitlines():
+        line, _, rest = output.partition(" ")
+        status, _, reason = rest.partition(" ")
+        outcome[line] = None if status == "ok" else (reason or status)
+    # A command without a line means the process died on it or before it.
+    died = f"no result: kwa exited with {result.returncode}: {result.stderr.strip()[-200:]}"
+    return {line: outcome.get(line, died) for line in expected}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the WebAssembly core tests through `kwa validate`.")
     parser.add_argument("kwa", help="path to the kwa executable")
@@ -148,6 +244,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         work = pathlib.Path(args.keep).resolve() if args.keep else pathlib.Path(temporary)
         cases, counts, problems = [], collections.Counter(), []
+        per_script = {}
         for name in names:
             if skips.script(name):
                 counts["scripts skipped"] += 1
@@ -159,11 +256,19 @@ def main():
                 problems.append(f"{name}: cannot convert: {failure}")
                 continue
             counts["scripts run"] += 1
+            executed = []
             for command in commands:
                 kind = command["type"]
+                skipped = skips.command(name, command["line"])
+                if kind in EXECUTED and not skipped and not is_text_module(command):
+                    fields = script_line(command, work / script_dir)
+                    executed.append((kind, fields))
                 if kind not in EXPECTED:
-                    counts["not run: needs execution"] += 1
-                elif skips.command(name, command["line"]):
+                    if kind not in EXECUTED:
+                        counts[f"not run: {kind}"] += 1
+                    elif skipped:
+                        counts["commands skipped"] += 1
+                elif skipped:
                     counts["commands skipped"] += 1
                 elif "binary_filename" not in command and command.get("module_type") != "binary":
                     counts["not run: text format"] += 1
@@ -171,6 +276,20 @@ def main():
                     filename = command.get("binary_filename", command["filename"])
                     path = str(script_dir / filename)
                     cases.append(Case(name, command["line"], kind, EXPECTED[kind], path, command.get("text", "")))
+
+            if executed:
+                outcome = execute(str(kwa), work, script_dir, [fields for _, fields in executed])
+                passed = failed = 0
+                for kind, fields in executed:
+                    reason = outcome[fields[1]]
+                    if reason is None:
+                        passed += 1
+                        counts[f"executed: {kind}"] += 1
+                    else:
+                        failed += 1
+                        counts["failed"] += 1
+                        problems.append(f"{name}:{fields[1]}: {kind}: {reason}")
+                per_script[name] = (passed, failed)
 
         actual = verdicts(str(kwa), work, [case.path for case in cases])
         for case in cases:
@@ -191,6 +310,11 @@ def main():
 
     for problem in problems:
         print(f"FAIL {problem}", file=sys.stderr)
+    if per_script:
+        print("execution, per script: passed failed script")
+        for name in sorted(per_script):
+            passed, failed = per_script[name]
+            print(f"{passed:6} {failed:6} {name}")
     for label in sorted(counts):
         print(f"{counts[label]:6} {label}")
     if problems:

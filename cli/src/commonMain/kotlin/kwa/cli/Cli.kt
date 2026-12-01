@@ -17,6 +17,11 @@ internal const val EXIT_USAGE = 2
 
 private const val COMMAND_INSPECT = "inspect"
 private const val COMMAND_VALIDATE = "validate"
+private const val COMMAND_RUN = "run"
+private const val COMMAND_SCRIPT = "script"
+
+/** `run <file> <export>` before the arguments of the call. */
+private const val RUN_FIXED_OPERANDS = 2
 private val HELP_FLAGS = setOf("-h", "--help", "help")
 
 private const val HEX_RADIX = 16
@@ -28,10 +33,15 @@ internal val USAGE =
     Commands:
       inspect <file.wasm>       Decode a module and print its exports, one per line.
       validate <file.wasm>...   Decode and validate modules; print a line for each valid one.
+      run <file.wasm> <export> [argument...]
+                                Instantiate a module and call an exported function with
+                                the given numbers; print each result on its own line.
+      script <file>             Run a test script written by scripts/spec.py.
       help                      Print this text.
 
     Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
-    or (validate) is not a valid one, 2 on a usage error.
+    or (validate, run) is not a valid one, if the module cannot be instantiated, if the
+    call traps or if a script command fails, 2 on a usage error.
     """.trimIndent()
 
 internal class FileReadException(
@@ -61,6 +71,9 @@ internal fun runCli(
         }
         command == COMMAND_INSPECT && operands.size == 1 -> inspect(operands.single(), io)
         command == COMMAND_VALIDATE && operands.isNotEmpty() -> validate(operands, io)
+        command == COMMAND_RUN && operands.size >= RUN_FIXED_OPERANDS ->
+            runExport(operands[0], operands[1], operands.drop(RUN_FIXED_OPERANDS), io)
+        command == COMMAND_SCRIPT && operands.size == 1 -> runScript(operands.single(), io)
         else -> {
             io.err(USAGE)
             EXIT_USAGE
@@ -69,7 +82,7 @@ internal fun runCli(
 }
 
 /** Reads and decodes the module at [path]. A failure is reported on standard error and gives null. */
-private fun load(
+internal fun load(
     path: String,
     io: CliIo,
 ): Module? =

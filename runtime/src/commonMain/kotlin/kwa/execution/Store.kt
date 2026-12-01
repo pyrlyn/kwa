@@ -1,0 +1,315 @@
+package kwa.execution
+
+import kwa.module.FunctionType
+import kwa.module.GlobalType
+import kwa.module.Limits
+import kwa.module.MemoryType
+import kwa.module.TableType
+import kwa.module.ValueType
+
+/** A page of linear memory: 64 KiB. */
+public const val PAGE_SIZE: Int = 65536
+
+/** The most pages a 32-bit address can reach (4 GiB); `memory.grow` past it fails. */
+internal const val MAX_SPEC_PAGES: Long = 65536
+
+/**
+ * The most pages KWA allocates for one memory. A memory is one Kotlin `ByteArray`, which holds
+ * fewer than 2^31 bytes, so this is 32767 pages (just under 2 GiB) rather than the 65536 of the
+ * specification. See docs/decisions/0003-interpreter.md.
+ */
+public const val MAX_MEMORY_PAGES: Int = Int.MAX_VALUE / PAGE_SIZE
+
+/** The most elements KWA allocates for one table; `table.grow` past it returns -1. */
+public const val MAX_TABLE_ELEMENTS: Int = 10_000_000
+
+/** The specification bounds a table by a u32 size. */
+internal const val MAX_SPEC_TABLE_ELEMENTS: Long = 0xFFFF_FFFFL
+
+/** The slot value of a null reference, `ref.null func` or `ref.null extern`. */
+internal const val NULL_REFERENCE: Long = -1L
+
+internal const val U32_MASK: Long = 0xFFFF_FFFFL
+
+/**
+ * Everything a set of instances can share: function, table, memory and global instances. A
+ * reference value is only meaningful inside the store that made it, so instances that link
+ * against each other must live in one store. A store is not thread-safe.
+ */
+public class Store {
+    internal val functions = ArrayList<FunctionInstance>()
+    internal val externs = ArrayList<Any?>()
+
+    /** How many host calls are currently re-entering the engine, to bound host-to-guest recursion. */
+    internal var nesting = 0
+
+    internal fun register(function: FunctionInstance): FunctionInstance {
+        check(function.address < 0) { "the function belongs to a store already" }
+        function.address = functions.size
+        function.store = this
+        functions += function
+        return function
+    }
+
+    /** A host function that guests can import or call through a table. */
+    public fun hostFunction(
+        type: FunctionType,
+        body: (List<Value>) -> List<Value>,
+    ): FunctionInstance = register(HostFunction(type, body))
+
+    public fun table(
+        type: TableType,
+        initial: Value = Value.default(type.elementType),
+    ): TableInstance {
+        val table = TableInstance(this, type)
+        table.allocate(type.limits.min.toLong(), toSlot(initial))
+        return table
+    }
+
+    public fun memory(type: MemoryType): MemoryInstance = MemoryInstance(this, type.limits)
+
+    public fun global(
+        type: GlobalType,
+        value: Value,
+    ): GlobalInstance = GlobalInstance(this, type, toSlot(value))
+
+    /** The slot form of [value]. A reference must belong to this store. */
+    internal fun toSlot(value: Value): Long =
+        when (value) {
+            is Value.I32 -> {
+                value.value.toLong()
+            }
+
+            is Value.I64 -> {
+                value.value
+            }
+
+            is Value.F32 -> {
+                value.bits.toLong()
+            }
+
+            is Value.F64 -> {
+                value.bits
+            }
+
+            is Value.FuncRef -> {
+                value.function?.let {
+                    require(it.store === this) { "a function reference from another store" }
+                    it.address.toLong()
+                } ?: NULL_REFERENCE
+            }
+
+            is Value.ExternRef -> {
+                if (value.reference == null) {
+                    NULL_REFERENCE
+                } else {
+                    externs += value.reference
+                    (externs.size - 1).toLong()
+                }
+            }
+        }
+
+    internal fun fromSlot(
+        type: ValueType,
+        slot: Long,
+    ): Value =
+        when (type) {
+            ValueType.I32 -> Value.I32(slot.toInt())
+            ValueType.I64 -> Value.I64(slot)
+            ValueType.F32 -> Value.F32(slot.toInt())
+            ValueType.F64 -> Value.F64(slot)
+            ValueType.FuncRef -> Value.FuncRef(if (slot == NULL_REFERENCE) null else functions[slot.toInt()])
+            ValueType.ExternRef -> Value.ExternRef(if (slot == NULL_REFERENCE) null else externs[slot.toInt()])
+            ValueType.V128 -> throw UnsupportedOperationException("v128 values are not supported")
+        }
+
+    /**
+     * Calls [function] with [arguments] and returns its results. Throws [Trap] if the guest traps,
+     * and [IllegalArgumentException] if the arguments do not match the function's parameters.
+     */
+    public fun invoke(
+        function: FunctionInstance,
+        arguments: List<Value>,
+    ): List<Value> {
+        require(function.store === this) { "the function belongs to another store" }
+        val parameters = function.type.parameters
+        require(arguments.size == parameters.size && arguments.indices.all { arguments[it].type == parameters[it] }) {
+            "expected arguments (${parameters.joinToString(" ") { it.text }}), " +
+                "got (${arguments.joinToString(" ") { it.type.text }})"
+        }
+        val results = call(function, LongArray(arguments.size) { toSlot(arguments[it]) })
+        return function.type.results.mapIndexed { index, type -> fromSlot(type, results[index]) }
+    }
+
+    internal fun call(
+        function: FunctionInstance,
+        arguments: LongArray,
+    ): LongArray =
+        when (function) {
+            is HostFunction -> {
+                callHost(function, arguments)
+            }
+
+            is WasmFunction -> {
+                if (nesting >=
+                    MAX_NESTED_INVOCATIONS
+                ) {
+                    throw Trap(TrapKind.CallStackExhausted, "too many nested invocations")
+                }
+                nesting++
+                try {
+                    Interpreter(this).run(function, arguments)
+                } finally {
+                    nesting--
+                }
+            }
+        }
+
+    internal fun callHost(
+        function: HostFunction,
+        arguments: LongArray,
+    ): LongArray {
+        val parameters = function.type.parameters
+        val results =
+            try {
+                function.body(List(arguments.size) { fromSlot(parameters[it], arguments[it]) })
+            } catch (trap: Trap) {
+                throw trap
+            } catch (failure: Exception) {
+                throw Trap(TrapKind.HostFunction, failure.message ?: failure::class.simpleName, failure)
+            }
+        val expected = function.type.results
+        if (results.size != expected.size || results.indices.any { results[it].type != expected[it] }) {
+            throw Trap(TrapKind.HostFunction, "the host function returned values of the wrong types")
+        }
+        return LongArray(results.size) { toSlot(results[it]) }
+    }
+}
+
+/** How deep host functions may re-enter the engine before it reports exhaustion. */
+internal const val MAX_NESTED_INVOCATIONS = 100
+
+/** Something an instance can import or export. */
+public sealed interface Extern
+
+/** A function: defined by a module, or provided by the host. */
+public sealed class FunctionInstance(
+    public val type: FunctionType,
+) : Extern {
+    internal var address: Int = -1
+    internal var store: Store? = null
+}
+
+internal class HostFunction(
+    type: FunctionType,
+    val body: (List<Value>) -> List<Value>,
+) : FunctionInstance(type)
+
+public class TableInstance internal constructor(
+    internal val store: Store,
+    type: TableType,
+) : Extern {
+    public val elementType: ValueType = type.elementType
+    public val max: Long? = type.limits.max?.toLong()
+    internal var elements: LongArray = LongArray(0)
+
+    public val size: Int get() = elements.size
+
+    /** The type a module importing this table sees: its current size is the minimum. */
+    public val type: TableType get() = TableType(elementType, Limits(size.toUInt(), max?.toUInt()))
+
+    internal fun allocate(
+        count: Long,
+        initial: Long,
+    ) {
+        if (count > MAX_TABLE_ELEMENTS) throw Trap(TrapKind.ResourceLimit, "a table of $count elements")
+        elements = LongArray(count.toInt()) { initial }
+    }
+
+    /** `table.grow`: the old size, or -1 when the table cannot grow by [delta]. */
+    internal fun grow(
+        delta: Long,
+        initial: Long,
+    ): Int {
+        val old = elements.size
+        val wanted = old + delta
+        if (wanted > (max ?: MAX_SPEC_TABLE_ELEMENTS) || wanted > MAX_TABLE_ELEMENTS) return -1
+        val grown = elements.copyOf(wanted.toInt())
+        grown.fill(initial, old, wanted.toInt())
+        elements = grown
+        return old
+    }
+
+    public operator fun get(index: Int): Value {
+        if (index !in elements.indices) throw Trap(TrapKind.TableOutOfBounds)
+        return store.fromSlot(elementType, elements[index])
+    }
+
+    public operator fun set(
+        index: Int,
+        value: Value,
+    ) {
+        require(value.type == elementType) { "a ${value.type.text} in a table of ${elementType.text}" }
+        if (index !in elements.indices) throw Trap(TrapKind.TableOutOfBounds)
+        elements[index] = store.toSlot(value)
+    }
+}
+
+/** A linear memory: a byte array whose size is a whole number of pages. */
+public class MemoryInstance internal constructor(
+    internal val store: Store,
+    limits: Limits,
+) : Extern {
+    public val max: Long? = limits.max?.toLong()
+    internal var bytes: ByteArray
+
+    init {
+        val pages = limits.min.toLong()
+        if (pages > MAX_MEMORY_PAGES) throw Trap(TrapKind.ResourceLimit, "a memory of $pages pages")
+        bytes = ByteArray(pages.toInt() * PAGE_SIZE)
+    }
+
+    public val pages: Int get() = bytes.size / PAGE_SIZE
+
+    public val type: MemoryType get() = MemoryType(Limits(pages.toUInt(), max?.toUInt()))
+
+    /** `memory.grow`: the old size in pages, or -1 when the memory cannot grow by [delta] pages. */
+    internal fun grow(delta: Long): Int {
+        val old = pages
+        val wanted = old + delta
+        if (wanted > (max ?: MAX_SPEC_PAGES) || wanted > MAX_MEMORY_PAGES) return -1
+        if (delta != 0L) bytes = bytes.copyOf(wanted.toInt() * PAGE_SIZE)
+        return old
+    }
+
+    /** A copy of [length] bytes at [address]. */
+    public fun read(
+        address: Int,
+        length: Int,
+    ): ByteArray {
+        if (address < 0 || length < 0 || address.toLong() + length > bytes.size) throw Trap(TrapKind.MemoryOutOfBounds)
+        return bytes.copyOfRange(address, address + length)
+    }
+
+    public fun write(
+        address: Int,
+        data: ByteArray,
+    ) {
+        if (address < 0 || address.toLong() + data.size > bytes.size) throw Trap(TrapKind.MemoryOutOfBounds)
+        data.copyInto(bytes, address)
+    }
+}
+
+public class GlobalInstance internal constructor(
+    internal val store: Store,
+    public val type: GlobalType,
+    internal var slot: Long,
+) : Extern {
+    public var value: Value
+        get() = store.fromSlot(type.valueType, slot)
+        set(value) {
+            check(type.mutable) { "the global is immutable" }
+            require(value.type == type.valueType) { "a ${value.type.text} in a global of ${type.valueType.text}" }
+            slot = store.toSlot(value)
+        }
+}
