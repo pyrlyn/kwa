@@ -2,3 +2,8 @@
 	path = third_party/spec
 	url = https://github.com/WebAssembly/spec
 	shallow = true
+[submodule "third_party/wasi-testsuite"]
+	path = third_party/wasi-testsuite
+	url = https://github.com/WebAssembly/wasi-testsuite
+	branch = prod/testsuite-base
+	shallow = true

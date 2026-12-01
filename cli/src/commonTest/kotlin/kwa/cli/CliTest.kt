@@ -8,6 +8,8 @@ import kotlin.test.assertTrue
 private class FakeIo(
     private val files: Map<String, ByteArray> = emptyMap(),
 ) : CliIo {
+    override val wasi: WasiHost = TestWasiHost()
+
     val out = mutableListOf<String>()
     val err = mutableListOf<String>()
 
@@ -154,7 +156,8 @@ class CliTest {
                 listOf("inspect"),
                 listOf("inspect", "a.wasm", "b.wasm"),
                 listOf("validate"),
-                listOf("run", "a.wasm"),
+                // `run a.wasm` alone runs a WASI command, see WasiRunTest.
+                listOf("run"),
             )
         for (args in wrong) {
             val io = FakeIo(mapOf("a.wasm" to ADD_MODULE))

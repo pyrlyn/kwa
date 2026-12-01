@@ -2,26 +2,37 @@ package kwa.cli
 
 import kwa.execution.FunctionInstance
 import kwa.execution.LinkException
+import kwa.execution.MemoryInstance
+import kwa.execution.ModuleInstance
 import kwa.execution.Store
-import kwa.execution.StoreLimits
 import kwa.execution.Trap
 import kwa.execution.Value
 import kwa.execution.instantiate
 import kwa.module.ValueType
 import kwa.validation.ModuleValidationException
 import kwa.validation.validateModule
+import kwa.wasi.MEMORY_EXPORT
+import kwa.wasi.START_EXPORT
+import kwa.wasi.Wasi
+import kwa.wasi.WasiExit
 
 /**
- * `kwa run`: validates and instantiates the module at [path] without imports, calls its exported
- * function [export] with [arguments] parsed by the parameter types, and prints the results.
+ * `kwa run`: validates and instantiates the module named in [operands] with the WASI preview 1
+ * imports, then either runs it as a WASI command (`_start`, exit status from `proc_exit`) or calls
+ * the exported function named after the file with numeric arguments and prints the results.
  */
-internal fun runExport(
-    path: String,
-    export: String,
-    arguments: List<String>,
+internal fun runModule(
+    operands: List<String>,
     io: CliIo,
-    limits: StoreLimits = StoreLimits(),
 ): Int {
+    val options =
+        try {
+            parseRunOptions(operands)
+        } catch (usage: RunUsageException) {
+            io.err("kwa: run: ${usage.message}")
+            return EXIT_USAGE
+        }
+    val path = options.file
     val module = load(path, io) ?: return EXIT_FAILURE
     try {
         validateModule(module)
@@ -29,65 +40,63 @@ internal fun runExport(
         io.err("kwa: $path: invalid module: ${failure.message}")
         return EXIT_FAILURE
     }
-    return try {
-        val store = Store(limits)
-        val instance = store.instantiate(module)
-        val function = instance.export(export) as? FunctionInstance
-        if (function == null) {
-            io.err("kwa: $path: no exported function ${quote(export)}")
-            return EXIT_FAILURE
-        }
-        val parameters = function.type.parameters
-        if (arguments.size != parameters.size) {
-            io.err("kwa: ${quote(export)} takes ${parameters.size} argument(s), got ${arguments.size}")
+    val wasi =
+        try {
+            Wasi(wasiConfig(options, io.wasi))
+        } catch (usage: RunUsageException) {
+            io.err("kwa: run: ${usage.message}")
             return EXIT_USAGE
         }
-        val values =
-            arguments.mapIndexed { index, text ->
-                parseArgument(parameters[index], text) ?: run {
-                    io.err("kwa: argument ${index + 1}: ${quote(text)} is not a ${parameters[index].text}")
-                    return EXIT_USAGE
-                }
+    return try {
+        val store = Store(options.limits)
+        val instance = store.instantiate(module, wasi.imports(store))
+        if (options.export == null) {
+            if (instance.export(START_EXPORT) !is FunctionInstance) {
+                io.err("kwa: $path: no exported function ${quote(START_EXPORT)}; name an export to call")
+                return EXIT_FAILURE
             }
-        store.invoke(function, values).forEach { io.out(formatResult(it)) }
-        EXIT_OK
+            return wasi.start(instance)
+        }
+        if (instance.export(MEMORY_EXPORT) is MemoryInstance) wasi.bind(instance)
+        callExport(path, instance, options.export, options.arguments, io)
     } catch (failure: LinkException) {
         io.err("kwa: $path: cannot link: ${failure.message}")
         EXIT_FAILURE
+    } catch (exit: WasiExit) {
+        exit.code
     } catch (trap: Trap) {
         io.err("kwa: $path: trap: ${trap.message}")
         EXIT_FAILURE
     }
 }
 
-internal const val OPTION_GAS = "--gas"
-internal const val OPTION_MAX_MEMORY = "--max-memory"
-
-/** The options of `kwa run` and the operands after them. */
-internal class RunOptions(
-    val limits: StoreLimits,
-    val rest: List<String>,
-)
-
-/**
- * Reads the leading `--gas <n>` and `--max-memory <bytes>` options of `kwa run`. Null on an
- * unknown option, a repeated one, or a value that is not a whole number of zero or more.
- */
-internal fun parseRunOptions(operands: List<String>): RunOptions? {
-    var gas: Long? = null
-    var maxMemory: Long? = null
-    var index = 0
-    while (index < operands.size && operands[index].startsWith("--")) {
-        val option = operands[index]
-        val value = operands.getOrNull(index + 1)?.toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        when {
-            option == OPTION_GAS && gas == null -> gas = value
-            option == OPTION_MAX_MEMORY && maxMemory == null -> maxMemory = value
-            else -> return null
-        }
-        index += 2
+/** Calls the exported function [export] with [arguments] parsed by its parameter types and prints the results. */
+private fun callExport(
+    path: String,
+    instance: ModuleInstance,
+    export: String,
+    arguments: List<String>,
+    io: CliIo,
+): Int {
+    val function = instance.export(export) as? FunctionInstance
+    if (function == null) {
+        io.err("kwa: $path: no exported function ${quote(export)}")
+        return EXIT_FAILURE
     }
-    return RunOptions(StoreLimits(maxMemoryBytes = maxMemory, gas = gas), operands.drop(index))
+    val parameters = function.type.parameters
+    if (arguments.size != parameters.size) {
+        io.err("kwa: ${quote(export)} takes ${parameters.size} argument(s), got ${arguments.size}")
+        return EXIT_USAGE
+    }
+    val values =
+        arguments.mapIndexed { index, text ->
+            parseArgument(parameters[index], text) ?: run {
+                io.err("kwa: argument ${index + 1}: ${quote(text)} is not a ${parameters[index].text}")
+                return EXIT_USAGE
+            }
+        }
+    instance.store.invoke(function, values).forEach { io.out(formatResult(it)) }
+    return EXIT_OK
 }
 
 /** A number in the notation of [type]; integers may be written signed or unsigned. Null if it does not parse. */
