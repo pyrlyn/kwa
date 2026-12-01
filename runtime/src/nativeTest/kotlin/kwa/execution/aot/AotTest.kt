@@ -419,6 +419,17 @@ class AotTest {
     }
 
     @Test
+    fun theIrCompilesForEveryTarget() {
+        // Each backend selects instructions differently (x86-64 cannot select llvm.maximum in a
+        // strictfp function, for one), so the IR must compile for every target, not only the host.
+        val module = decodeModule(AOT_MODULE)
+        for (triple in AOT_TARGETS) {
+            val emitted = emitLlvmModule(module, triple)
+            assertTrue(buildLibrary(emitted.text, triple, AotOptions(), link = false).isNotEmpty(), triple)
+        }
+    }
+
+    @Test
     fun aMissingCompilerIsReported() {
         val failure = assertFailsWith<AotException> { compileArtifact(AOT_MODULE, AotOptions(compiler = "kwa-no-such-clang")) }
         assertEquals(AotError.Toolchain, failure.error)

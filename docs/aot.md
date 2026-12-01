@@ -81,7 +81,9 @@ result:
   values. A block or loop that carries values gets one `alloca` per value; LLVM's `mem2reg` turns
   all of these into registers and phi nodes.
 - Every operator is lowered to the matching LLVM instruction or intrinsic (`llvm.ctlz`,
-  `llvm.fshl`, `llvm.minimum`, `llvm.roundeven`, `llvm.fptosi.sat`, …). Division and remainder
+  `llvm.fshl`, `llvm.roundeven`, `llvm.fptosi.sat`, …); `min` and `max` are spelled out with
+  compares and selects, since the x86-64 backend cannot select `llvm.minimum` in a `strictfp`
+  function. Division and remainder
   check for zero and overflow; the trapping truncations check the range first; shifts mask the
   amount; float constants are written as hexadecimal bit patterns, so NaN payloads survive.
 - Float arithmetic (`add`, `sub`, `mul`, `div`, `sqrt`, `promote`, `demote`) uses LLVM's constrained
@@ -213,7 +215,8 @@ native code itself; only its own body is interpreted.
   stack exhaustion; the memory cap (a sub-page memory included) and the refusal of gas; the fallback
   list; the header fields and the rejection of every mismatch (magic, format, engine, triple, hash,
   module bytes, truncation, trailing bytes, another module); a missing compiler; re-entrant calls;
-  recursion through `call_indirect` and across instances; quiet NaNs.
+  recursion through `call_indirect` and across instances; quiet NaNs; and that the emitted IR
+  compiles for every target, not only the host (`clang -c` for the other triple).
 - `runtime/src/commonTest/kotlin/kwa/execution/aot/`: SHA-256 against the standard vectors,
   artifact encoding and decoding, and the emitter's fallback reasons and output.
 - `cli/src/commonTest/kotlin/kwa/cli/CompileTest.kt`: `kwa compile` and `run --allow-precompiled`.

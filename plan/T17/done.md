@@ -24,14 +24,16 @@ Pull request: https://github.com/pyrlyn/kwa/pull/10
   `float_exprs.wast`); recursion through `call_indirect` stopped after 100 levels because native
   callbacks counted as host re-entry, and recursion alternating between two instances' native code
   was not bounded by one stack budget (store-wide stack limit; found by `call_indirect.wast`);
-  `memory.size` of a sub-page memory said 0 pages; LLVM's tail-call elimination turned infinite
+  `memory.size` of a sub-page memory said 0 pages; the x86-64 backend could not select
+  `llvm.maximum` in a `strictfp` function (found by CI; `min`/`max` are now compares and selects,
+  and a test compiles the IR for every target); LLVM's tail-call elimination turned infinite
   recursion into a loop that never hit the stack check (`notail`).
 - Docs: `docs/aot.md`, `docs/execution.md`, `docs/usage.md`, decision 0006, `toolchain.md` (clang),
   CI runs the official tests with `--aot` too.
 
 ## How it was checked
 
-- `./gradlew check`: 225 runtime tests (15 in `AotTest`, plus `ArtifactTest`, `LlvmEmitterTest`,
+- `./gradlew check`: 226 runtime tests (16 in `AotTest`, plus `ArtifactTest`, `LlvmEmitterTest`,
   `Sha256Test`) and 33 CLI tests pass on macOS arm64.
 - `scripts/smoke.sh` passes, with 8 new AOT checks.
 - `scripts/spec.py`: 25 241 executing commands, 0 failures, interpreted and with `--aot`.

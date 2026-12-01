@@ -40,6 +40,9 @@ private const val OPTIMIZATION = "-O2"
  */
 private const val LINUX_X64_CPU = "-march=x86-64-v2"
 
+/** Every target AOT supports, whatever the host. */
+internal val AOT_TARGETS: List<String> = listOf(MACOS_ARM64_TRIPLE, LINUX_X64_TRIPLE)
+
 @OptIn(ExperimentalNativeApi::class)
 public actual fun hostTargetTriple(): String =
     when {
@@ -48,14 +51,13 @@ public actual fun hostTargetTriple(): String =
         else -> throw AotException(AotError.TargetMismatch, "no AOT target for ${Platform.osFamily} ${Platform.cpuArchitecture}")
     }
 
-/** The clang flags that build a shared library for [triple] on top of the common ones. */
-private fun targetFlags(triple: String): List<String> =
-    if (triple == LINUX_X64_TRIPLE) {
-        // No C runtime: the library's few libc references resolve against the process at load time.
-        listOf("-nostdlib", LINUX_X64_CPU)
-    } else {
-        emptyList()
-    }
+/** The clang flags of code generation for [triple] on top of the common ones. */
+private fun codeFlags(triple: String): List<String> = if (triple == LINUX_X64_TRIPLE) listOf(LINUX_X64_CPU) else emptyList()
+
+/** The clang flags that link a shared library for [triple]. */
+private fun linkFlags(triple: String): List<String> =
+    // No C runtime on Linux: the library's few libc references resolve against the process at load time.
+    listOf("-shared") + if (triple == LINUX_X64_TRIPLE) listOf("-nostdlib") else emptyList()
 
 private fun compilerOf(options: AotOptions): String = options.compiler ?: environment("KWA_CC") ?: "clang"
 
@@ -71,11 +73,16 @@ public actual fun compileArtifact(
     return CompiledArtifact(encodeArtifact(triple, emitted.compiled, wasm, library), emitted.compiled, emitted.fallbacks, emitted.text)
 }
 
-/** Runs clang on [ir] and returns the shared library it builds. Every scratch file is deleted again. */
-private fun buildLibrary(
+/**
+ * Runs clang on [ir] and returns the shared library it builds, or with [link] false only the
+ * object file (which needs no linker for [triple], so any clang with that backend can check that
+ * the IR compiles for a target other than the host). Every scratch file is deleted again.
+ */
+internal fun buildLibrary(
     ir: String,
     triple: String,
     options: AotOptions,
+    link: Boolean = true,
 ): ByteArray {
     val base = createScratchFile(scratchDirectory(options))
     val source = "$base.ll"
@@ -85,8 +92,8 @@ private fun buildLibrary(
         writeWholeFile(source, ir.encodeToByteArray())
         val compiler = compilerOf(options)
         val arguments =
-            listOf(compiler, "--target=$triple", OPTIMIZATION, "-shared", "-fPIC", "-w") +
-                targetFlags(triple) + listOf("-o", library, source)
+            listOf(compiler, "--target=$triple", OPTIMIZATION, "-fPIC", "-w") + codeFlags(triple) +
+                (if (link) linkFlags(triple) else listOf("-c")) + listOf("-o", library, source)
         val status = runProgram(arguments, log)
         if (status != 0) {
             val output = runCatching { readWholeFile(log).decodeToString() }.getOrDefault("")

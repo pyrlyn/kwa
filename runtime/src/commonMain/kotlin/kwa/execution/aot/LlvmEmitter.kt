@@ -170,7 +170,7 @@ private val DECLARATIONS =
             listOf("fabs", "ceil", "floor", "trunc", "roundeven", "sqrt").joinToString("") {
                 "declare $t @llvm.$it.$s($t)\n"
             } +
-                listOf("minimum", "maximum", "copysign").joinToString("") { "declare $t @llvm.$it.$s($t, $t)\n" } +
+                "declare $t @llvm.copysign.$s($t, $t)\n" +
                 listOf("fadd", "fsub", "fmul", "fdiv").joinToString("") {
                     "declare $t @llvm.experimental.constrained.$it.$s($t, $t, metadata, metadata)\n"
                 } +
@@ -955,6 +955,30 @@ private class FunctionEmitter(
         return value("call ${result.llvm} @llvm.experimental.constrained.$name.$suffix($list, ${mode}metadata !\"fpexcept.strict\") #1")
     }
 
+    /**
+     * Wasm's `min` and `max`, spelled out: `llvm.minimum`/`llvm.maximum` cannot be selected by the
+     * x86-64 backend in a `strictfp` function. A NaN operand gives a quiet NaN (the strict sum of
+     * the operands); equal operands are combined bitwise, so that `min(-0, +0)` is `-0` and
+     * `max(-0, +0)` is `+0`; otherwise the smaller or larger operand.
+     */
+    private fun minMax(
+        type: ValueType,
+        a: Operand,
+        b: Operand,
+        minimum: Boolean,
+    ): String {
+        val t = type.llvm
+        val bits = if (type == ValueType.F32) "i32" else "i64"
+        val unordered = value("fcmp uno $t ${a.ref}, ${b.ref}")
+        val nan = strict("fadd", type, type, a, b)
+        val equal = value("fcmp oeq $t ${a.ref}, ${b.ref}")
+        val combined = value("${if (minimum) "or" else "and"} $bits ${value("bitcast $t ${a.ref} to $bits")}, ${value("bitcast $t ${b.ref} to $bits")}")
+        val signed = value("bitcast $bits $combined to $t")
+        val first = value("fcmp ${if (minimum) "olt" else "ogt"} $t ${a.ref}, ${b.ref}")
+        val ordered = value("select i1 $equal, $t $signed, $t ${value("select i1 $first, $t ${a.ref}, $t ${b.ref}")}")
+        return value("select i1 $unordered, $t $nan, $t $ordered")
+    }
+
     private fun unary(
         result: ValueType,
         compute: (Operand) -> String,
@@ -1118,8 +1142,8 @@ private class FunctionEmitter(
             NumericOp.F32Sub, NumericOp.F64Sub -> binary(op.result) { a, b -> strict("fsub", op.result, op.operand, a, b) }
             NumericOp.F32Mul, NumericOp.F64Mul -> binary(op.result) { a, b -> strict("fmul", op.result, op.operand, a, b) }
             NumericOp.F32Div, NumericOp.F64Div -> binary(op.result) { a, b -> strict("fdiv", op.result, op.operand, a, b) }
-            NumericOp.F32Min, NumericOp.F64Min -> binary(op.result) { a, b -> intrinsic("minimum", op.operand, a, b) }
-            NumericOp.F32Max, NumericOp.F64Max -> binary(op.result) { a, b -> intrinsic("maximum", op.operand, a, b) }
+            NumericOp.F32Min, NumericOp.F64Min -> binary(op.result) { a, b -> minMax(op.operand, a, b, minimum = true) }
+            NumericOp.F32Max, NumericOp.F64Max -> binary(op.result) { a, b -> minMax(op.operand, a, b, minimum = false) }
             NumericOp.F32Copysign, NumericOp.F64Copysign ->
                 binary(op.result) { a, b -> intrinsic("copysign", op.operand, a, b) }
             NumericOp.I32WrapI64 -> cast("trunc", op)

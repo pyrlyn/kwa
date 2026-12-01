@@ -30,8 +30,7 @@ Constraints:
    the places Wasm has none (shifts, signed overflow, float-to-int conversion, NaN bits), so every
    operator needs a guarded helper, and the compiler still has to be present.
 3. **Emit LLVM IR as text and compile it with clang.** LLVM IR has Wasm's semantics nearly
-   one-to-one: wrapping arithmetic, `fshl`/`fshr` for rotations, `minimum`/`maximum`,
-   `roundeven`, `fptosi.sat`, explicit bit casts. The text format needs no library and LLVM does
+   one-to-one: wrapping arithmetic, `fshl`/`fshr` for rotations, `roundeven`, `fptosi.sat`, explicit bit casts. The text format needs no library and LLVM does
    the optimization (`-O2`). It needs clang at compile time only.
 4. **Link against libLLVM** through cinterop. A new native dependency, and the C API is large;
    rejected under the no-new-dependencies rule.
