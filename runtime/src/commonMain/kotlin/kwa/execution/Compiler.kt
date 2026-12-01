@@ -9,98 +9,27 @@ import kwa.module.Module
 import kwa.module.NumericOp
 import kwa.module.StoreOp
 
-// The interpreter's code: a flat IntArray of opcodes, each followed by its immediates. Branch
-// targets are resolved to code positions, so the interpreter never scans for a matching `end`.
-// 64-bit constants live in a side pool and the code holds their index.
-
-internal const val OP_UNREACHABLE = 0
-
-/** `block params results after-end` */
-internal const val OP_BLOCK = 1
-
-/** `loop params` */
-internal const val OP_LOOP = 2
-
-/** `if params results else-start after-end`; else-start is [NO_ELSE] when there is no `else`. */
-internal const val OP_IF = 3
-
-/** `else after-end`: reached at the end of the `then` branch. */
-internal const val OP_ELSE = 4
-internal const val OP_END = 5
-
-/** `br depth` */
-internal const val OP_BR = 6
-internal const val OP_BR_IF = 7
-
-/** `br_table count depth... default` */
-internal const val OP_BR_TABLE = 8
-internal const val OP_RETURN = 9
-
-/** `call function` */
-internal const val OP_CALL = 10
-
-/** `call_indirect type table` */
-internal const val OP_CALL_INDIRECT = 11
-internal const val OP_REF_NULL = 12
-internal const val OP_REF_IS_NULL = 13
-
-/** `ref.func function` */
-internal const val OP_REF_FUNC = 14
-internal const val OP_DROP = 15
-internal const val OP_SELECT = 16
-internal const val OP_LOCAL_GET = 17
-internal const val OP_LOCAL_SET = 18
-internal const val OP_LOCAL_TEE = 19
-internal const val OP_GLOBAL_GET = 20
-internal const val OP_GLOBAL_SET = 21
-internal const val OP_TABLE_GET = 22
-internal const val OP_TABLE_SET = 23
-
-/** `table.init element table` */
-internal const val OP_TABLE_INIT = 24
-internal const val OP_ELEM_DROP = 25
-
-/** `table.copy destination source` */
-internal const val OP_TABLE_COPY = 26
-internal const val OP_TABLE_GROW = 27
-internal const val OP_TABLE_SIZE = 28
-internal const val OP_TABLE_FILL = 29
-internal const val OP_MEMORY_SIZE = 30
-internal const val OP_MEMORY_GROW = 31
-internal const val OP_MEMORY_INIT = 32
-internal const val OP_DATA_DROP = 33
-internal const val OP_MEMORY_COPY = 34
-internal const val OP_MEMORY_FILL = 35
-internal const val OP_I32_CONST = 36
-
-/** `i64.const pool-index`; f64 constants use it too, by their bits. */
-internal const val OP_I64_CONST = 37
-
-/** `load offset`, opcode `OP_LOAD + LoadOp.ordinal`. */
-internal const val OP_LOAD = 64
-
-/** `store offset`, opcode `OP_STORE + StoreOp.ordinal`. */
-internal const val OP_STORE = 96
-
-/** Numeric operators, opcode `OP_NUMERIC + NumericOp.ordinal`. */
-internal const val OP_NUMERIC = 128
-
-internal const val NO_ELSE = -1
+/**
+ * The most constants of one function that live in registers of their own. They are copied into
+ * every frame of the function on entry, so a function with thousands of distinct constants keeps
+ * the rest in the pool and loads them with `const` when they are used.
+ */
+internal const val MAX_CONSTANT_REGISTERS = 64
 
 /** A function body, ready for the interpreter. */
 internal class CompiledFunction(
     val code: IntArray,
+    /** Constants without a register, loaded by `const`. */
     val constants: LongArray,
     val parameterCount: Int,
     val resultCount: Int,
-    /** The initial slots of the locals that are not parameters: zero, or a null reference. */
-    val localDefaults: LongArray,
-    /** An upper bound on the operand stack height above the locals. */
-    val maxOperands: Int,
-    /** An upper bound on the labels open at once, the function's own label included. */
-    val maxLabels: Int,
-    /** Where the final `return` is, which is also the target of a branch to the function label. */
-    val returnPosition: Int,
+    /**
+     * The registers after the parameters, as a frame starts: the declared locals (zero, or a null
+     * reference) and then the constant registers.
+     */
+    val frameInit: LongArray,
+    /** How many registers one frame of this function uses: locals, constants and operand slots. */
+    val frameSize: Int,
 )
 
 /** Compiles one validated function body. */
@@ -108,28 +37,221 @@ internal fun compileFunction(
     module: Module,
     type: FunctionType,
     body: FunctionBody,
-): CompiledFunction = FunctionCompiler(module).compile(type, body)
+): CompiledFunction = FunctionCompiler(module, type, body).compile()
 
+private const val NONE = -1
+
+/** A placeholder for a branch target that is patched when its label is reached. */
+private const val UNRESOLVED = -1
+
+private enum class FrameKind { FUNCTION, BLOCK, LOOP, IF }
+
+/** One open block at compile time. */
+private class ControlFrame(
+    val kind: FrameKind,
+    /** The operand height below the block's parameters. */
+    val height: Int,
+    val parameters: Int,
+    val results: Int,
+    /** For a loop: the code position its branches jump to. */
+    val start: Int,
+) {
+    /** Code positions of branch targets to patch with the position after `end`. */
+    val patches = ArrayList<Int>()
+
+    /** For an `if`: the position of the target that skips to `else`, until it is patched. */
+    var elsePatch = NONE
+
+    /** How many values a branch to this label carries. */
+    val branchArity: Int get() = if (kind == FrameKind.LOOP) parameters else results
+}
+
+/**
+ * Translates the stack code of one function into register code in one pass.
+ *
+ * Every operand stack height `h` has a register of its own, `slot(h)`. At compile time the
+ * compiler tracks, for each value on the stack, which register holds it: its own slot, or a local
+ * or constant register when the value is still just `local.get` or a constant ("providers", as in
+ * Wasmi). Instructions read their operands straight from those registers, so `local.get` and
+ * constants emit no code, and an instruction followed by `local.set` writes the local directly.
+ * At every point where control flow merges (block, loop and `if` entry, `else`, `end`) every
+ * value is in its own slot, so the state is the same along every path.
+ */
 private class FunctionCompiler(
     private val module: Module,
+    private val type: FunctionType,
+    private val body: FunctionBody,
 ) {
     private var code = IntArray(INITIAL_CODE_SIZE)
     private var size = 0
-    private val constants = ArrayList<Long>()
-    private val constantIndex = HashMap<Long, Int>()
+    private val pool = ArrayList<Long>()
+    private val poolIndex = HashMap<Long, Int>()
+
+    private val localCount = type.parameters.size + body.locals.sumOf { it.count.toInt() }
+    private val constantRegisters = LinkedHashMap<Long, Int>()
+    private val constantValues: LongArray
+
+    /** The register of operand height 0. */
+    private val base: Int
+
+    /** For each operand stack height, the register that holds the value. */
+    private var operands = IntArray(INITIAL_OPERANDS)
+    private var height = 0
+    private var maxHeight = 0
+
+    private val frames = ArrayList<ControlFrame>()
+
+    /** True after an unconditional branch until the end of the block: such code is skipped. */
+    private var unreachable = false
+
+    /** While [unreachable]: how many blocks opened inside the skipped code are still open. */
+    private var skippedDepth = 0
+
+    /**
+     * The code position of the destination operand of the last instruction, when it wrote the
+     * slot of the top value; a following `local.set` or `local.tee` rewrites it to the local.
+     */
+    private var lastDestination = NONE
+
+    init {
+        for (instruction in body.instructions) {
+            if (constantRegisters.size == MAX_CONSTANT_REGISTERS) break
+            val value = constantSlot(instruction) ?: continue
+            if (value !in constantRegisters) constantRegisters[value] = localCount + constantRegisters.size
+        }
+        constantValues = constantRegisters.keys.toLongArray()
+        base = localCount + constantValues.size
+    }
+
+    fun compile(): CompiledFunction {
+        frames += ControlFrame(FrameKind.FUNCTION, 0, 0, type.results.size, NONE)
+        val instructions = body.instructions
+        var index = 0
+        while (index < instructions.size) {
+            val instruction = instructions[index++]
+            val fusable = lastDestination
+            lastDestination = NONE
+            if (unreachable) {
+                skip(instruction)
+                continue
+            }
+            if (instruction is Instruction.Numeric && index < instructions.size && fuseCondition(instruction.op, instructions[index])) {
+                index++
+                continue
+            }
+            compile(instruction, fusable)
+        }
+        // The function's own `end`, which the decoder does not list.
+        if (!unreachable) emitReturn()
+
+        val locals = body.locals.flatMap { group -> List(group.count.toInt()) { group.type } }
+        val frameInit = LongArray(locals.size + constantValues.size)
+        for (index in locals.indices) frameInit[index] = if (locals[index].isReference) NULL_REFERENCE else 0L
+        constantValues.copyInto(frameInit, locals.size)
+        return CompiledFunction(
+            code = code.copyOf(size),
+            constants = pool.toLongArray(),
+            parameterCount = type.parameters.size,
+            resultCount = type.results.size,
+            frameInit = frameInit,
+            frameSize = base + maxHeight,
+        )
+    }
+
+    // Code emission.
 
     private fun emit(value: Int) {
         if (size == code.size) code = code.copyOf(size * CODE_GROWTH_FACTOR)
         code[size++] = value
     }
 
-    private fun constant(value: Long): Int =
-        constantIndex.getOrPut(value) {
-            constants.add(value).let {
-                constants.size -
-                    1
-            }
+    private fun emit(
+        op: Int,
+        first: Int,
+    ) {
+        emit(op)
+        emit(first)
+    }
+
+    private fun emit(
+        op: Int,
+        first: Int,
+        second: Int,
+    ) {
+        emit(op, first)
+        emit(second)
+    }
+
+    private fun emit(
+        op: Int,
+        first: Int,
+        second: Int,
+        third: Int,
+    ) {
+        emit(op, first, second)
+        emit(third)
+    }
+
+    /** Emits [op] with the destination register of a new top value, and records it for `local.set`. */
+    private fun emitProducer(op: Int) {
+        emit(op)
+        val destination = push(slot(height))
+        lastDestination = size
+        emit(destination)
+    }
+
+    private fun poolConstant(value: Long): Int = poolIndex.getOrPut(value) { pool.add(value).let { pool.size - 1 } }
+
+    // The compile-time operand stack.
+
+    private fun slot(height: Int): Int = base + height
+
+    private fun push(register: Int): Int {
+        if (height == operands.size) operands = operands.copyOf(height * CODE_GROWTH_FACTOR)
+        operands[height++] = register
+        if (height > maxHeight) maxHeight = height
+        return register
+    }
+
+    private fun pop(): Int = operands[--height]
+
+    private fun isConstant(register: Int): Boolean = register in localCount until base
+
+    private fun constantValue(register: Int): Long = constantValues[register - localCount]
+
+    /** Moves the value at [at] into its own slot, if it is elsewhere. */
+    private fun materialize(at: Int) {
+        val register = operands[at]
+        if (register != slot(at)) {
+            emit(OP_MOVE, slot(at), register)
+            operands[at] = slot(at)
         }
+    }
+
+    private fun materializeAll() {
+        for (at in 0 until height) materialize(at)
+    }
+
+    /** Before local [local] is written: moves every value still read from it into its own slot. */
+    private fun preserve(local: Int) {
+        for (at in 0 until height) if (operands[at] == local) materialize(at)
+    }
+
+    private fun references(local: Int): Boolean {
+        for (at in 0 until height) if (operands[at] == local) return true
+        return false
+    }
+
+    /** Resets the values from [from] up to [height] to their own slots, as they are after a merge. */
+    private fun resetTo(
+        from: Int,
+        newHeight: Int,
+    ) {
+        height = from
+        while (height < newHeight) push(slot(height))
+    }
+
+    // Control flow.
 
     private fun arity(type: BlockType): Pair<Int, Int> =
         when (type) {
@@ -138,266 +260,596 @@ private class FunctionCompiler(
             is BlockType.Function -> module.types[type.typeIndex.toInt()].let { it.parameters.size to it.results.size }
         }
 
-    fun compile(
-        type: FunctionType,
-        body: FunctionBody,
-    ): CompiledFunction {
-        // Positions of immediates to patch when the matching `else` or `end` is reached.
-        val elseSlots = ArrayList<Int>()
-        val endSlots = ArrayList<IntArray>()
-        var maxOperands = 0
-        var maxLabels = 1
-        for (instruction in body.instructions) {
-            maxOperands += pushes(instruction)
-            when (instruction) {
-                Instruction.Unreachable -> {
-                    emit(OP_UNREACHABLE)
-                }
+    private fun label(depth: Int): ControlFrame = frames[frames.size - 1 - depth]
 
-                Instruction.Nop -> {
-                    // Nothing to execute.
-                }
-
-                is Instruction.Block -> {
-                    val (parameters, results) = arity(instruction.type)
-                    emit(OP_BLOCK)
-                    emit(parameters)
-                    emit(results)
-                    endSlots += intArrayOf(size)
-                    elseSlots += NO_ELSE
-                    emit(0)
-                    maxLabels++
-                }
-
-                is Instruction.Loop -> {
-                    emit(OP_LOOP)
-                    emit(arity(instruction.type).first)
-                    endSlots += IntArray(0)
-                    elseSlots += NO_ELSE
-                    maxLabels++
-                }
-
-                is Instruction.If -> {
-                    val (parameters, results) = arity(instruction.type)
-                    emit(OP_IF)
-                    emit(parameters)
-                    emit(results)
-                    elseSlots += size
-                    emit(NO_ELSE)
-                    endSlots += intArrayOf(size)
-                    emit(0)
-                    maxLabels++
-                }
-
-                Instruction.Else -> {
-                    emit(OP_ELSE)
-                    endSlots[endSlots.lastIndex] = endSlots.last() + size
-                    emit(0)
-                    code[elseSlots.last()] = size
-                }
-
-                Instruction.End -> {
-                    emit(OP_END)
-                    for (slot in endSlots.removeAt(endSlots.lastIndex)) code[slot] = size
-                    elseSlots.removeAt(elseSlots.lastIndex)
-                }
-
-                is Instruction.Br -> {
-                    emit2(OP_BR, instruction.label.toInt())
-                }
-
-                is Instruction.BrIf -> {
-                    emit2(OP_BR_IF, instruction.label.toInt())
-                }
-
-                is Instruction.BrTable -> {
-                    emit2(OP_BR_TABLE, instruction.labels.size)
-                    instruction.labels.forEach { emit(it.toInt()) }
-                    emit(instruction.default.toInt())
-                }
-
-                Instruction.Return -> {
-                    emit(OP_RETURN)
-                }
-
-                is Instruction.Call -> {
-                    emit2(OP_CALL, instruction.function.toInt())
-                }
-
-                is Instruction.CallIndirect -> {
-                    emit2(OP_CALL_INDIRECT, instruction.type.toInt())
-                    emit(instruction.table.toInt())
-                }
-
-                is Instruction.RefNull -> {
-                    emit(OP_REF_NULL)
-                }
-
-                Instruction.RefIsNull -> {
-                    emit(OP_REF_IS_NULL)
-                }
-
-                is Instruction.RefFunc -> {
-                    emit2(OP_REF_FUNC, instruction.function.toInt())
-                }
-
-                Instruction.Drop -> {
-                    emit(OP_DROP)
-                }
-
-                Instruction.Select, is Instruction.SelectTyped -> {
-                    emit(OP_SELECT)
-                }
-
-                is Instruction.LocalGet -> {
-                    emit2(OP_LOCAL_GET, instruction.local.toInt())
-                }
-
-                is Instruction.LocalSet -> {
-                    emit2(OP_LOCAL_SET, instruction.local.toInt())
-                }
-
-                is Instruction.LocalTee -> {
-                    emit2(OP_LOCAL_TEE, instruction.local.toInt())
-                }
-
-                is Instruction.GlobalGet -> {
-                    emit2(OP_GLOBAL_GET, instruction.global.toInt())
-                }
-
-                is Instruction.GlobalSet -> {
-                    emit2(OP_GLOBAL_SET, instruction.global.toInt())
-                }
-
-                is Instruction.TableGet -> {
-                    emit2(OP_TABLE_GET, instruction.table.toInt())
-                }
-
-                is Instruction.TableSet -> {
-                    emit2(OP_TABLE_SET, instruction.table.toInt())
-                }
-
-                is Instruction.TableInit -> {
-                    emit2(OP_TABLE_INIT, instruction.element.toInt())
-                    emit(instruction.table.toInt())
-                }
-
-                is Instruction.ElemDrop -> {
-                    emit2(OP_ELEM_DROP, instruction.element.toInt())
-                }
-
-                is Instruction.TableCopy -> {
-                    emit2(OP_TABLE_COPY, instruction.destination.toInt())
-                    emit(instruction.source.toInt())
-                }
-
-                is Instruction.TableGrow -> {
-                    emit2(OP_TABLE_GROW, instruction.table.toInt())
-                }
-
-                is Instruction.TableSize -> {
-                    emit2(OP_TABLE_SIZE, instruction.table.toInt())
-                }
-
-                is Instruction.TableFill -> {
-                    emit2(OP_TABLE_FILL, instruction.table.toInt())
-                }
-
-                is Instruction.Load -> {
-                    emit2(OP_LOAD + instruction.op.ordinal, instruction.offset.toInt())
-                }
-
-                is Instruction.Store -> {
-                    emit2(OP_STORE + instruction.op.ordinal, instruction.offset.toInt())
-                }
-
-                Instruction.MemorySize -> {
-                    emit(OP_MEMORY_SIZE)
-                }
-
-                Instruction.MemoryGrow -> {
-                    emit(OP_MEMORY_GROW)
-                }
-
-                is Instruction.MemoryInit -> {
-                    emit2(OP_MEMORY_INIT, instruction.data.toInt())
-                }
-
-                is Instruction.DataDrop -> {
-                    emit2(OP_DATA_DROP, instruction.data.toInt())
-                }
-
-                Instruction.MemoryCopy -> {
-                    emit(OP_MEMORY_COPY)
-                }
-
-                Instruction.MemoryFill -> {
-                    emit(OP_MEMORY_FILL)
-                }
-
-                is Instruction.I32Const -> {
-                    emit2(OP_I32_CONST, instruction.value)
-                }
-
-                is Instruction.I64Const -> {
-                    emit2(OP_I64_CONST, constant(instruction.value))
-                }
-
-                is Instruction.F32Const -> {
-                    emit2(OP_I32_CONST, instruction.bits)
-                }
-
-                is Instruction.F64Const -> {
-                    emit2(OP_I64_CONST, constant(instruction.bits))
-                }
-
-                is Instruction.Numeric -> {
-                    emit(OP_NUMERIC + instruction.op.ordinal)
-                }
-            }
-        }
-        val returnPosition = size
-        emit(OP_RETURN)
-
-        val locals = body.locals.flatMap { group -> List(group.count.toInt()) { group.type } }
-        return CompiledFunction(
-            code = code.copyOf(size),
-            constants = constants.toLongArray(),
-            parameterCount = type.parameters.size,
-            resultCount = type.results.size,
-            localDefaults = LongArray(locals.size) { if (locals[it].isReference) NULL_REFERENCE else 0L },
-            maxOperands = maxOperands + type.results.size,
-            maxLabels = maxLabels,
-            returnPosition = returnPosition,
-        )
-    }
-
-    private fun emit2(
-        op: Int,
-        immediate: Int,
-    ) {
-        emit(op)
-        emit(immediate)
+    /** Whether the top [count] values are not all in the slots from [to] on. */
+    private fun needsTransfer(
+        count: Int,
+        to: Int,
+    ): Boolean {
+        for (index in 0 until count) if (operands[height - count + index] != slot(to + index)) return true
+        return false
     }
 
     /**
-     * At most how many values [instruction] adds to the stack. Only calls push more than one;
-     * branches and block ends move values down and never raise the height.
+     * Copies the top [count] values into the slots from [to] on, without changing the compile-time
+     * state: used on branch paths that leave the current code. Ascending order is safe because a
+     * value never sits below its destination.
      */
-    private fun pushes(instruction: Instruction): Int =
-        when (instruction) {
-            is Instruction.Call -> module.functionType(instruction.function)!!.results.size
-            is Instruction.CallIndirect -> module.types[instruction.type.toInt()].results.size
-            else -> 1
+    private fun emitTransfer(
+        count: Int,
+        to: Int,
+    ) {
+        for (index in 0 until count) {
+            val source = operands[height - count + index]
+            if (source != slot(to + index)) emit(OP_MOVE, slot(to + index), source)
         }
+    }
+
+    /** Records that the target at code position [at] goes to [frame]'s label. */
+    private fun target(
+        frame: ControlFrame,
+        at: Int,
+    ) {
+        if (frame.kind == FrameKind.LOOP) code[at] = frame.start else frame.patches += at
+    }
+
+    /** An unconditional branch to [frame]'s label, values included; does not change the state. */
+    private fun emitBranch(frame: ControlFrame) {
+        if (frame.kind == FrameKind.FUNCTION) {
+            emitReturn()
+            return
+        }
+        emitTransfer(frame.branchArity, frame.height)
+        emit(OP_BR)
+        val at = size
+        emit(UNRESOLVED)
+        target(frame, at)
+    }
+
+    /** Returns the function's results, the top values; does not change the state. */
+    private fun emitReturn() {
+        val count = type.results.size
+        when (count) {
+            0 -> {
+                emit(OP_RETURN)
+            }
+
+            1 -> {
+                emit(OP_RETURN_ONE, operands[height - 1])
+            }
+
+            else -> {
+                emitTransfer(count, height - count)
+                emit(OP_RETURN_MANY, slot(height - count), count)
+            }
+        }
+    }
+
+    /** Emits the conditional branch [op] on [first] (and [second]) and returns the position of its target. */
+    private fun emitConditional(
+        op: Int,
+        first: Int,
+        second: Int,
+    ): Int {
+        emit(op, first)
+        if (op >= OP_BR_I32_COMPARE) emit(second)
+        val at = size
+        emit(UNRESOLVED)
+        return at
+    }
+
+    /** `br_if`: branches to the label [depth] levels out when condition [op] holds. */
+    private fun branchIf(
+        depth: Int,
+        op: Int,
+        first: Int,
+        second: Int,
+    ) {
+        val frame = label(depth)
+        if (frame.kind != FrameKind.FUNCTION && !needsTransfer(frame.branchArity, frame.height)) {
+            target(frame, emitConditional(op, first, second))
+            return
+        }
+        // Values to move first: skip over the moves and the branch when the condition fails.
+        val skip = emitConditional(negatedBranch(op), first, second)
+        emitBranch(frame)
+        code[skip] = size
+    }
+
+    /** `if`: opens the block and skips to its `else` (or `end`) unless condition [op] holds. */
+    private fun openIf(
+        blockType: BlockType,
+        op: Int,
+        first: Int,
+        second: Int,
+    ) {
+        val (parameters, results) = arity(blockType)
+        materializeAll()
+        val frame = ControlFrame(FrameKind.IF, height - parameters, parameters, results, NONE)
+        frame.elsePatch = emitConditional(negatedBranch(op), first, second)
+        frames += frame
+    }
+
+    /**
+     * Fuses a comparison (or `eqz`) with the `br_if` or `if` that follows it into one
+     * compare-and-branch instruction. Returns false, emitting nothing, when they do not fuse.
+     */
+    private fun fuseCondition(
+        op: NumericOp,
+        next: Instruction,
+    ): Boolean {
+        if (next !is Instruction.BrIf && next !is Instruction.If) return false
+        val branch: Int
+        var second = NONE
+        val first: Int
+        val comparison = comparisonOf(op)
+        when {
+            comparison >= 0 -> {
+                val i64 = op.ordinal >= NumericOp.I64Eq.ordinal
+                branch = (if (i64) OP_BR_I64_COMPARE else OP_BR_I32_COMPARE) + comparison
+                second = pop()
+                first = pop()
+            }
+
+            op == NumericOp.I32Eqz -> {
+                branch = OP_BR_EQZ
+                first = pop()
+            }
+
+            op == NumericOp.I64Eqz -> {
+                branch = OP_BR_I64_EQZ
+                first = pop()
+            }
+
+            else -> {
+                return false
+            }
+        }
+        when (next) {
+            is Instruction.BrIf -> branchIf(next.label.toInt(), branch, first, second)
+            is Instruction.If -> openIf(next.type, branch, first, second)
+        }
+        return true
+    }
+
+    private fun skip(instruction: Instruction) {
+        when (instruction) {
+            is Instruction.Block, is Instruction.Loop, is Instruction.If -> {
+                skippedDepth++
+            }
+
+            Instruction.Else -> {
+                if (skippedDepth == 0) compileElse()
+            }
+
+            Instruction.End -> {
+                if (skippedDepth == 0) compileEnd() else skippedDepth--
+            }
+
+            else -> {
+                // Unreachable code emits nothing.
+            }
+        }
+    }
+
+    private fun compileElse() {
+        val frame = frames.last()
+        if (!unreachable) {
+            emitTransfer(frame.results, frame.height)
+            emit(OP_BR)
+            frame.patches += size
+            emit(UNRESOLVED)
+        }
+        code[frame.elsePatch] = size
+        frame.elsePatch = NONE
+        resetTo(frame.height, frame.height + frame.parameters)
+        unreachable = false
+    }
+
+    private fun compileEnd() {
+        val frame = frames.removeAt(frames.lastIndex)
+        if (!unreachable) emitTransfer(frame.results, frame.height)
+        if (frame.elsePatch != NONE) code[frame.elsePatch] = size
+        for (at in frame.patches) code[at] = size
+        resetTo(frame.height, frame.height + frame.results)
+        unreachable = false
+    }
+
+    // Instructions.
+
+    private fun compile(
+        instruction: Instruction,
+        fusable: Int,
+    ) {
+        when (instruction) {
+            Instruction.Unreachable -> {
+                emit(OP_UNREACHABLE)
+                unreachable = true
+            }
+
+            Instruction.Nop -> {
+                // Nothing to execute.
+            }
+
+            is Instruction.Block -> {
+                val (parameters, results) = arity(instruction.type)
+                materializeAll()
+                frames += ControlFrame(FrameKind.BLOCK, height - parameters, parameters, results, NONE)
+            }
+
+            is Instruction.Loop -> {
+                val (parameters, results) = arity(instruction.type)
+                materializeAll()
+                frames += ControlFrame(FrameKind.LOOP, height - parameters, parameters, results, size)
+            }
+
+            is Instruction.If -> {
+                openIf(instruction.type, OP_BR_NEZ, pop(), NONE)
+            }
+
+            Instruction.Else -> {
+                compileElse()
+            }
+
+            Instruction.End -> {
+                compileEnd()
+            }
+
+            is Instruction.Br -> {
+                emitBranch(label(instruction.label.toInt()))
+                unreachable = true
+            }
+
+            is Instruction.BrIf -> {
+                branchIf(instruction.label.toInt(), OP_BR_NEZ, pop(), NONE)
+            }
+
+            is Instruction.BrTable -> {
+                compileBrTable(instruction)
+            }
+
+            Instruction.Return -> {
+                emitReturn()
+                unreachable = true
+            }
+
+            is Instruction.Call -> {
+                val callee = module.functionType(instruction.function)!!
+                emit(OP_CALL, instruction.function.toInt(), arguments(callee.parameters.size))
+                repeat(callee.results.size) { push(slot(height)) }
+            }
+
+            is Instruction.CallIndirect -> {
+                val callee = module.types[instruction.type.toInt()]
+                val index = pop()
+                val frame = arguments(callee.parameters.size)
+                emit(OP_CALL_INDIRECT, instruction.type.toInt(), instruction.table.toInt(), index)
+                emit(frame)
+                repeat(callee.results.size) { push(slot(height)) }
+            }
+
+            is Instruction.RefNull -> {
+                emitProducer(OP_REF_NULL)
+            }
+
+            Instruction.RefIsNull -> {
+                val source = pop()
+                emitProducer(OP_REF_IS_NULL)
+                emit(source)
+            }
+
+            is Instruction.RefFunc -> {
+                emitProducer(OP_REF_FUNC)
+                emit(instruction.function.toInt())
+            }
+
+            Instruction.Drop -> {
+                pop()
+            }
+
+            Instruction.Select, is Instruction.SelectTyped -> {
+                val condition = pop()
+                val second = pop()
+                val first = pop()
+                emitProducer(OP_SELECT)
+                emit(first)
+                emit(second)
+                emit(condition)
+            }
+
+            is Instruction.LocalGet -> {
+                push(instruction.local.toInt())
+            }
+
+            is Instruction.LocalSet -> {
+                setLocal(instruction.local.toInt(), fusable)
+            }
+
+            is Instruction.LocalTee -> {
+                val local = instruction.local.toInt()
+                setLocal(local, fusable)
+                push(local)
+            }
+
+            is Instruction.GlobalGet -> {
+                emitProducer(OP_GLOBAL_GET)
+                emit(instruction.global.toInt())
+            }
+
+            is Instruction.GlobalSet -> {
+                emit(OP_GLOBAL_SET, pop(), instruction.global.toInt())
+            }
+
+            is Instruction.TableGet -> {
+                val index = pop()
+                emitProducer(OP_TABLE_GET)
+                emit(index)
+                emit(instruction.table.toInt())
+            }
+
+            is Instruction.TableSet -> {
+                val value = pop()
+                emit(OP_TABLE_SET, pop(), value, instruction.table.toInt())
+            }
+
+            is Instruction.TableInit -> {
+                val count = pop()
+                val from = pop()
+                emit(OP_TABLE_INIT, pop(), from, count)
+                emit(instruction.element.toInt())
+                emit(instruction.table.toInt())
+            }
+
+            is Instruction.ElemDrop -> {
+                emit(OP_ELEM_DROP, instruction.element.toInt())
+            }
+
+            is Instruction.TableCopy -> {
+                val count = pop()
+                val from = pop()
+                emit(OP_TABLE_COPY, pop(), from, count)
+                emit(instruction.destination.toInt())
+                emit(instruction.source.toInt())
+            }
+
+            is Instruction.TableGrow -> {
+                val delta = pop()
+                val initial = pop()
+                emitProducer(OP_TABLE_GROW)
+                emit(initial)
+                emit(delta)
+                emit(instruction.table.toInt())
+            }
+
+            is Instruction.TableSize -> {
+                emitProducer(OP_TABLE_SIZE)
+                emit(instruction.table.toInt())
+            }
+
+            is Instruction.TableFill -> {
+                val count = pop()
+                val value = pop()
+                emit(OP_TABLE_FILL, pop(), value, count)
+                emit(instruction.table.toInt())
+            }
+
+            is Instruction.Load -> {
+                compileLoad(instruction.op, instruction.offset.toInt())
+            }
+
+            is Instruction.Store -> {
+                compileStore(instruction.op, instruction.offset.toInt())
+            }
+
+            Instruction.MemorySize -> {
+                emitProducer(OP_MEMORY_SIZE)
+            }
+
+            Instruction.MemoryGrow -> {
+                val delta = pop()
+                emitProducer(OP_MEMORY_GROW)
+                emit(delta)
+            }
+
+            is Instruction.MemoryInit -> {
+                val count = pop()
+                val from = pop()
+                emit(OP_MEMORY_INIT, pop(), from, count)
+                emit(instruction.data.toInt())
+            }
+
+            is Instruction.DataDrop -> {
+                emit(OP_DATA_DROP, instruction.data.toInt())
+            }
+
+            Instruction.MemoryCopy -> {
+                val count = pop()
+                val from = pop()
+                emit(OP_MEMORY_COPY, pop(), from, count)
+            }
+
+            Instruction.MemoryFill -> {
+                val count = pop()
+                val value = pop()
+                emit(OP_MEMORY_FILL, pop(), value, count)
+            }
+
+            is Instruction.I32Const, is Instruction.I64Const, is Instruction.F32Const, is Instruction.F64Const -> {
+                val value = constantSlot(instruction)!!
+                val register = constantRegisters[value]
+                if (register != null) {
+                    push(register)
+                } else {
+                    emitProducer(OP_CONST)
+                    emit(poolConstant(value))
+                }
+            }
+
+            is Instruction.Numeric -> {
+                compileNumeric(instruction.op)
+            }
+        }
+    }
+
+    /** Puts the top [count] values in their own slots for a call and returns the first one, the callee's frame base. */
+    private fun arguments(count: Int): Int {
+        for (at in height - count until height) materialize(at)
+        height -= count
+        return slot(height)
+    }
+
+    private fun setLocal(
+        local: Int,
+        fusable: Int,
+    ) {
+        val top = height - 1
+        val value = pop()
+        if (value == local) return
+        if (fusable != NONE && value == slot(top) && !references(local)) {
+            // The instruction before wrote the value to its slot: let it write the local instead.
+            code[fusable] = local
+            return
+        }
+        preserve(local)
+        emit(OP_MOVE, local, value)
+    }
+
+    private fun compileBrTable(instruction: Instruction.BrTable) {
+        val index = pop()
+        val depths = instruction.labels.map { it.toInt() } + instruction.default.toInt()
+        emit(OP_BR_TABLE, index, instruction.labels.size)
+        val first = size
+        repeat(depths.size) { emit(UNRESOLVED) }
+        for ((position, depth) in depths.withIndex()) {
+            val frame = label(depth)
+            val at = first + position
+            if (frame.kind != FrameKind.FUNCTION && !needsTransfer(frame.branchArity, frame.height)) {
+                target(frame, at)
+            } else {
+                code[at] = size
+                emitBranch(frame)
+            }
+        }
+        unreachable = true
+    }
+
+    private fun compileLoad(
+        op: LoadOp,
+        offset: Int,
+    ) {
+        val address = pop()
+        when (op) {
+            LoadOp.I32Load -> emitProducer(OP_I32_LOAD)
+            LoadOp.I64Load -> emitProducer(OP_I64_LOAD)
+            LoadOp.I32Load8U -> emitProducer(OP_I32_LOAD8_U)
+            else -> emitProducer(OP_LOAD)
+        }
+        emit(address)
+        emit(offset)
+        if (op != LoadOp.I32Load && op != LoadOp.I64Load && op != LoadOp.I32Load8U) emit(op.ordinal)
+    }
+
+    private fun compileStore(
+        op: StoreOp,
+        offset: Int,
+    ) {
+        val value = pop()
+        val address = pop()
+        when (op) {
+            StoreOp.I32Store -> emit(OP_I32_STORE, address, value, offset)
+            StoreOp.I64Store -> emit(OP_I64_STORE, address, value, offset)
+            StoreOp.I32Store8 -> emit(OP_I32_STORE8, address, value, offset)
+            else -> {
+                emit(OP_STORE, address, value, offset)
+                emit(op.ordinal)
+            }
+        }
+    }
+
+    private fun compileNumeric(op: NumericOp) {
+        if (op.operandCount == 1) {
+            val source = pop()
+            val specialized =
+                when (op) {
+                    NumericOp.I32Eqz -> OP_I32_EQZ
+                    NumericOp.I64Eqz -> OP_I64_EQZ
+                    NumericOp.I32WrapI64 -> OP_I32_WRAP_I64
+                    NumericOp.I64ExtendI32S -> OP_I64_EXTEND_I32_S
+                    NumericOp.I64ExtendI32U -> OP_I64_EXTEND_I32_U
+                    else -> NONE
+                }
+            if (specialized != NONE) {
+                emitProducer(specialized)
+                emit(source)
+            } else {
+                emitProducer(OP_UNARY)
+                emit(source)
+                emit(op.ordinal)
+            }
+            return
+        }
+        val second = pop()
+        val first = pop()
+        val immediate = immediateAddend(op, second)
+        if (immediate != null) {
+            emitProducer(if (op == NumericOp.I32Add || op == NumericOp.I32Sub) OP_I32_ADD_IMM else OP_I64_ADD_IMM)
+            emit(first)
+            emit(immediate)
+            return
+        }
+        val comparison = comparisonOf(op)
+        val specialized = SPECIALIZED_BINARY.indexOf(op)
+        when {
+            comparison >= 0 -> {
+                emitProducer((if (op.ordinal >= NumericOp.I64Eq.ordinal) OP_I64_COMPARE else OP_I32_COMPARE) + comparison)
+            }
+
+            specialized >= 0 -> {
+                emitProducer(OP_FIRST_SPECIALIZED_BINARY + specialized)
+            }
+
+            else -> {
+                emitProducer(OP_BINARY)
+            }
+        }
+        emit(first)
+        emit(second)
+        if (comparison < 0 && specialized < 0) emit(op.ordinal)
+    }
+
+    /**
+     * For an addition or subtraction of a constant register [second] that fits the immediate of
+     * `add_imm`: the 32-bit addend. Subtraction adds the negated constant, which wraps the same.
+     */
+    private fun immediateAddend(
+        op: NumericOp,
+        second: Int,
+    ): Int? {
+        if (!isConstant(second)) return null
+        val value = constantValue(second)
+        return when (op) {
+            NumericOp.I32Add -> value.toInt()
+            NumericOp.I32Sub -> -value.toInt()
+            NumericOp.I64Add -> if (value in Int.MIN_VALUE..Int.MAX_VALUE) value.toInt() else null
+            NumericOp.I64Sub -> if (-value in Int.MIN_VALUE..Int.MAX_VALUE && value != Long.MIN_VALUE) (-value).toInt() else null
+            else -> null
+        }
+    }
 
     private companion object {
         const val INITIAL_CODE_SIZE = 64
+        const val INITIAL_OPERANDS = 16
         const val CODE_GROWTH_FACTOR = 2
     }
 }
 
-/** The loads and stores in opcode order, for the interpreter's dispatch. */
-internal val LOAD_OPS: Array<LoadOp> = LoadOp.entries.toTypedArray()
-internal val STORE_OPS: Array<StoreOp> = StoreOp.entries.toTypedArray()
-internal val NUMERIC_OPS: Array<NumericOp> = NumericOp.entries.toTypedArray()
+/** The slot value of a constant instruction, or null for any other instruction. */
+private fun constantSlot(instruction: Instruction): Long? =
+    when (instruction) {
+        is Instruction.I32Const -> instruction.value.toLong()
+        is Instruction.I64Const -> instruction.value
+        is Instruction.F32Const -> instruction.bits.toLong()
+        is Instruction.F64Const -> instruction.bits
+        else -> null
+    }

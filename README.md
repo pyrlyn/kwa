@@ -6,7 +6,7 @@ KWA is not Kotlin/Wasm. Kotlin/Wasm compiles Kotlin *to* WebAssembly. KWA does t
 
 ## Status
 
-KWA has passed Phase 0 of the [roadmap](#phased-roadmap) and is working on Phase 1. It decodes a WebAssembly 2.0 binary (without SIMD), rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter: instantiation, linking, calls, memory, tables, globals and traps. The decoder, the validator and the interpreter pass the official core tests outside `simd/` (25 241 executing commands plus the malformed and invalid modules). There is no WASI yet, so `kwa run` executes modules without imports.
+KWA has passed Phase 0 of the [roadmap](#phased-roadmap) and is working on Phase 1. It decodes a WebAssembly 2.0 binary (without SIMD), rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter over register bytecode with fused instructions: instantiation, linking, calls, memory, tables, globals and traps. The decoder, the validator and the interpreter pass the official core tests outside `simd/` (25 241 executing commands plus the malformed and invalid modules). There is no WASI yet, so `kwa run` executes modules without imports.
 
 ```sh
 ./gradlew check                                   # build and run the tests
@@ -131,7 +131,7 @@ MVP can run non-GC modules (C, Rust, Zig, and classic WASI command modules) with
 
 Core Wasm is a stack machine with a concrete function type: parameters and results are a sequence of value types, including [multi-value](https://github.com/WebAssembly/spec/blob/main/proposals/multi-value/Overview.md). There is no hidden platform register convention inside the module. The runtime defines how those values appear:
 
-- **In the interpreter:** an operand stack plus a call stack of activation frames (locals, return IP, caller frame). Direct `call` uses a known function index; `call_indirect` checks the table entry against the expected type and traps on mismatch or a null element.
+- **In the interpreter:** register frames (parameters, locals, constants and one register per operand stack height) on one value stack, plus a call stack of return positions and caller frames. A call passes the base of its argument registers, which becomes the callee's frame base. Direct `call` uses a known function index; `call_indirect` checks the table entry against the expected type and traps on mismatch or a null element.
 - **At the host boundary:** a Kotlin function type for each import and export, with an explicit mapping of `i32`/`i64`/`f32`/`f64` to Kotlin primitives, and of references to a small set of handle types. Multi-value results should be first-class (a small value list or generated wrapper), not collapsed through side-effect memory unless the chosen ABI requires it.
 - **WASI preview 1:** the classic core-module ABI — integers, buffer pointers, and lengths in linear memory, plus an implicit file-descriptor table. The host must bounds-check every pointer/length pair.
 - **Component Model canonical ABI:** WIT types are lifted and lowered to core Wasm. Values that fit are passed as flat core parameters; larger values go through linear memory, and multiple results may use an out-pointer ([canonical ABI](https://component-model.bytecodealliance.org/advanced/canonical-abi.html)). This is the ABI for WASI 0.2+.

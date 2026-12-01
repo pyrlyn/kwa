@@ -1,5 +1,8 @@
 # 0003. The interpreter
 
+The code representation chosen here (option 2, stack code) was replaced by register code in
+[decision 0004](0004-register-bytecode.md); the rest stands.
+
 ## Context
 
 T01.3 closes T01 with the first execution engine. The README asks for an interpreter first (AOT

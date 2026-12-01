@@ -119,6 +119,13 @@ expect_in run-unlinkable err "cannot link: unknown import: env.log"
 run run-bad-argument "$EXIT_USAGE" run "$root/testdata/run.wasm" fac x
 expect_in run-bad-argument err "is not a i64"
 
+# The benchmark fixture of docs/execution.md#speed, with small inputs: fused compare-and-branch,
+# calls and the counting loop of the register code.
+run bench-fib "$EXIT_OK" run "$root/testdata/bench.wasm" fib 20
+expect_in bench-fib out "6765"
+run bench-loop "$EXIT_OK" run "$root/testdata/bench.wasm" loop 1000
+expect_in bench-loop out "500500"
+
 if [ "$failures" -ne 0 ]; then
     echo "smoke: $failures check(s) failed" >&2
     exit "$EXIT_FAILURE"

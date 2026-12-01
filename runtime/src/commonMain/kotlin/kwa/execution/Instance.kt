@@ -30,8 +30,14 @@ internal class WasmFunction(
     val instance: ModuleInstance,
     val body: FunctionBody,
 ) : FunctionInstance(type) {
-    /** Compiled on the first call, so that instantiating a large module stays cheap. */
-    val code: CompiledFunction by lazy { compileFunction(instance.module, type, body) }
+    private var compiled: CompiledFunction? = null
+
+    /**
+     * Compiled on the first call, so that instantiating a large module stays cheap. A plain field
+     * rather than `lazy`: it is read on every call, and the store is single-threaded anyway.
+     */
+    val code: CompiledFunction
+        get() = compiled ?: compileFunction(instance.module, type, body).also { compiled = it }
 }
 
 /**

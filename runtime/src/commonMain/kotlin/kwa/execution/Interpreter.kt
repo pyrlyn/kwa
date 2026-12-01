@@ -7,8 +7,8 @@ import kwa.module.StoreOp
 private const val INITIAL_STACK_SLOTS = 1024
 
 /**
- * The most value slots (locals and operands of every active frame) one invocation may use: 4 Mi
- * slots, 32 MiB. A frame that does not fit traps with "call stack exhausted".
+ * The most value slots (the registers of every active frame) one invocation may use: 4 Mi slots,
+ * 32 MiB. A frame that does not fit traps with "call stack exhausted".
  */
 internal const val MAX_STACK_SLOTS = 1 shl 22
 
@@ -17,48 +17,48 @@ private const val INITIAL_FRAMES = 64
 /** The most nested calls of guest functions in one invocation. */
 internal const val MAX_CALL_DEPTH = 100_000
 
-private const val INITIAL_LABELS = 256
 private const val GROWTH_FACTOR = 2
 
 private const val BYTE_MASK = 0xFF
 private const val BITS_PER_BYTE = 8
+private const val SECOND_BYTE_SHIFT = 8
+private const val THIRD_BYTE_SHIFT = 16
+private const val FOURTH_BYTE_SHIFT = 24
+private const val I32_SHIFT_MASK = 31
+private const val I64_SHIFT_MASK = 63
+private const val TRUE = 1L
+private const val FALSE = 0L
 
 private val EMPTY_SEGMENT = LongArray(0)
 private val EMPTY_DATA = ByteArray(0)
 
 /**
- * Runs guest code. One interpreter serves one invocation from the host: it owns the value stack,
- * the label stack and the call stack of that invocation, and guest-to-guest calls stay inside its
- * loop instead of recursing on the native stack. A host function that calls back into the store
- * starts a new interpreter.
+ * Runs guest code. One interpreter serves one invocation from the host: it owns the value stack
+ * and the call stack of that invocation, and guest-to-guest calls stay inside its loop instead of
+ * recursing on the native stack. A host function that calls back into the store starts a new
+ * interpreter.
  *
- * Every frame keeps its locals at the bottom of its part of the value stack (parameters first),
- * then its operands. A label records the operand height its branch restores, how many values the
- * branch carries and where it continues.
+ * The code is register code (decision 0004): every operand names a slot of the running frame,
+ * counted from the frame base `fp`. A frame holds its parameters, its other locals, its constants
+ * and one slot per operand stack height. A call passes the base of its arguments, which become the
+ * callee's parameters in place; the callee returns its results at its own base.
  */
 internal class Interpreter(
     private val store: Store,
 ) {
     private var stack = LongArray(INITIAL_STACK_SLOTS)
-    private var sp = 0
-
-    private var labelHeight = IntArray(INITIAL_LABELS)
-    private var labelArity = IntArray(INITIAL_LABELS)
-    private var labelTarget = IntArray(INITIAL_LABELS)
-    private var labelTop = 0
 
     // The caller's state, saved by each call.
     private var frameFunction = arrayOfNulls<WasmFunction>(INITIAL_FRAMES)
     private var framePc = IntArray(INITIAL_FRAMES)
-    private var frameLocals = IntArray(INITIAL_FRAMES)
-    private var frameLabels = IntArray(INITIAL_FRAMES)
+    private var frameBase = IntArray(INITIAL_FRAMES)
     private var frameTop = 0
 
     // The running frame.
     private var function: WasmFunction? = null
     private lateinit var compiled: CompiledFunction
     private lateinit var instance: ModuleInstance
-    private var locals = 0
+    private var fp = 0
 
     fun run(
         entry: WasmFunction,
@@ -66,8 +66,7 @@ internal class Interpreter(
     ): LongArray {
         ensureStack(arguments.size.toLong())
         arguments.copyInto(stack)
-        sp = arguments.size
-        enter(entry, 0)
+        enter(entry, 0, 0)
         execute()
         return stack.copyOf(entry.type.results.size)
     }
@@ -82,70 +81,38 @@ internal class Interpreter(
         }
     }
 
-    private fun ensureLabels(needed: Int) {
-        if (needed <= labelHeight.size) return
-        val size = maxOf(needed, labelHeight.size * GROWTH_FACTOR)
-        labelHeight = labelHeight.copyOf(size)
-        labelArity = labelArity.copyOf(size)
-        labelTarget = labelTarget.copyOf(size)
-    }
-
-    private fun pushLabel(
-        height: Int,
-        arity: Int,
-        target: Int,
-    ) {
-        labelHeight[labelTop] = height
-        labelArity[labelTop] = arity
-        labelTarget[labelTop] = target
-        labelTop++
-    }
-
-    /** Calls [callee], whose arguments are on top of the stack; the caller resumes at [returnPc]. */
+    /** Calls [callee], whose arguments start at slot [base]; the caller resumes at [returnPc]. */
     private fun enter(
         callee: WasmFunction,
+        base: Int,
         returnPc: Int,
     ) {
-        if (frameTop ==
-            MAX_CALL_DEPTH
-        ) {
-            throw Trap(TrapKind.CallStackExhausted, "more than $MAX_CALL_DEPTH nested calls")
-        }
+        if (frameTop == MAX_CALL_DEPTH) throw Trap(TrapKind.CallStackExhausted, "more than $MAX_CALL_DEPTH nested calls")
         val code = callee.code
-        val base = sp - code.parameterCount
-        ensureStack(sp.toLong() + code.localDefaults.size + code.maxOperands)
-        code.localDefaults.copyInto(stack, sp)
-        sp += code.localDefaults.size
+        ensureStack(base.toLong() + code.frameSize)
+        code.frameInit.copyInto(stack, base + code.parameterCount)
 
         if (frameTop == frameFunction.size) {
             val size = frameTop * GROWTH_FACTOR
             frameFunction = frameFunction.copyOf(size)
             framePc = framePc.copyOf(size)
-            frameLocals = frameLocals.copyOf(size)
-            frameLabels = frameLabels.copyOf(size)
+            frameBase = frameBase.copyOf(size)
         }
         frameFunction[frameTop] = function
         framePc[frameTop] = returnPc
-        frameLocals[frameTop] = locals
-        frameLabels[frameTop] = labelTop
+        frameBase[frameTop] = fp
         frameTop++
 
-        ensureLabels(labelTop + code.maxLabels)
-        pushLabel(sp, code.resultCount, code.returnPosition)
         function = callee
         compiled = code
         instance = callee.instance
-        locals = base
+        fp = base
     }
 
-    /** Pops the running frame; false when it was the entry frame. Results go where its locals were. */
+    /** Pops the running frame, whose results are at its base; false when it was the entry frame. */
     private fun leave(): Boolean {
-        val results = compiled.resultCount
-        stack.copyInto(stack, locals, sp - results, sp)
-        sp = locals + results
         frameTop--
-        labelTop = frameLabels[frameTop]
-        locals = frameLocals[frameTop]
+        fp = frameBase[frameTop]
         val caller = frameFunction[frameTop] ?: return false
         frameFunction[frameTop] = null
         function = caller
@@ -154,324 +121,478 @@ internal class Interpreter(
         return true
     }
 
-    /** Takes the branch to the label [depth] levels out and returns where execution continues. */
-    private fun branch(depth: Int): Int {
-        val label = labelTop - 1 - depth
-        val arity = labelArity[label]
-        val height = labelHeight[label]
-        if (arity != 0) stack.copyInto(stack, height, sp - arity, sp)
-        sp = height + arity
-        labelTop = label
-        return labelTarget[label]
-    }
-
-    private fun pop(): Long = stack[--sp]
-
-    private fun popInt(): Int = stack[--sp].toInt()
-
-    private fun push(value: Long) {
-        stack[sp++] = value
-    }
-
     /**
-     * Calls [callee] from the running frame, resuming at [returnPc]. Returns where execution
-     * continues: the start of a guest function, or [returnPc] after a host function.
+     * Calls [callee] with the arguments at slot [base], resuming at [returnPc]. Returns where
+     * execution continues: the start of a guest function, or [returnPc] after a host function.
      */
     private fun call(
         callee: FunctionInstance,
+        base: Int,
         returnPc: Int,
     ): Int =
         when (callee) {
             is WasmFunction -> {
-                enter(callee, returnPc)
+                enter(callee, base, returnPc)
                 0
             }
 
             is HostFunction -> {
-                val count = callee.type.parameters.size
-                val arguments = stack.copyOfRange(sp - count, sp)
-                sp -= count
-                val results = store.callHost(callee, arguments)
-                results.copyInto(stack, sp)
-                sp += results.size
+                val arguments = stack.copyOfRange(base, base + callee.type.parameters.size)
+                store.callHost(callee, arguments).copyInto(stack, base)
                 returnPc
             }
         }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun execute() {
         var code = compiled.code
+        var regs = stack
+        var fp = fp
         var pc = 0
         while (true) {
-            val op = code[pc]
-            when (op) {
+            when (val op = code[pc]) {
                 OP_UNREACHABLE -> {
                     throw Trap(TrapKind.Unreachable)
                 }
 
-                OP_BLOCK -> {
-                    pushLabel(sp - code[pc + 1], code[pc + 2], code[pc + 3])
-                    pc += 4
-                }
-
-                OP_LOOP -> {
-                    val parameters = code[pc + 1]
-                    pushLabel(sp - parameters, parameters, pc)
-                    pc += 2
-                }
-
-                OP_IF -> {
-                    val parameters = code[pc + 1]
-                    val results = code[pc + 2]
-                    val elseStart = code[pc + 3]
-                    val afterEnd = code[pc + 4]
-                    if (popInt() != 0) {
-                        pushLabel(sp - parameters, results, afterEnd)
-                        pc += 5
-                    } else if (elseStart != NO_ELSE) {
-                        pushLabel(sp - parameters, results, afterEnd)
-                        pc = elseStart
-                    } else {
-                        pc = afterEnd
-                    }
-                }
-
-                OP_ELSE -> {
-                    labelTop--
+                OP_BR -> {
                     pc = code[pc + 1]
                 }
 
-                OP_END -> {
-                    labelTop--
-                    pc++
+                OP_BR_NEZ -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() != 0) code[pc + 2] else pc + 3
                 }
 
-                OP_BR -> {
-                    pc = branch(code[pc + 1])
+                OP_BR_EQZ -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() == 0) code[pc + 2] else pc + 3
                 }
 
-                OP_BR_IF -> {
-                    pc = if (popInt() != 0) branch(code[pc + 1]) else pc + 2
+                OP_BR_I64_NEZ -> {
+                    pc = if (regs[fp + code[pc + 1]] != 0L) code[pc + 2] else pc + 3
+                }
+
+                OP_BR_I64_EQZ -> {
+                    pc = if (regs[fp + code[pc + 1]] == 0L) code[pc + 2] else pc + 3
                 }
 
                 OP_BR_TABLE -> {
-                    val count = code[pc + 1]
-                    val index = popInt()
+                    val index = regs[fp + code[pc + 1]].toInt()
+                    val count = code[pc + 2]
                     val slot = if (index.toUnsignedLong() < count) index else count
-                    pc = branch(code[pc + 2 + slot])
+                    pc = code[pc + BR_TABLE_FIXED_OPERANDS + 1 + slot]
                 }
 
-                OP_RETURN -> {
+                OP_RETURN, OP_RETURN_ONE, OP_RETURN_MANY -> {
+                    when (op) {
+                        OP_RETURN_ONE -> regs[fp] = regs[fp + code[pc + 1]]
+                        OP_RETURN_MANY -> regs.copyInto(regs, fp, fp + code[pc + 1], fp + code[pc + 1] + code[pc + 2])
+                    }
                     if (!leave()) return
                     pc = framePc[frameTop]
                     code = compiled.code
+                    fp = this.fp
                 }
 
                 OP_CALL -> {
-                    pc = call(instance.functions[code[pc + 1]], pc + 2)
+                    this.fp = fp
+                    pc = call(instance.functions[code[pc + 1]], fp + code[pc + 2], pc + 3)
                     code = compiled.code
+                    regs = stack
+                    fp = this.fp
                 }
 
                 OP_CALL_INDIRECT -> {
                     val expected = instance.module.types[code[pc + 1]]
                     val table = instance.tables[code[pc + 2]]
-                    val index = popInt()
+                    val index = regs[fp + code[pc + 3]].toInt()
                     if (index.toUnsignedLong() >= table.elements.size) throw Trap(TrapKind.UndefinedElement)
                     val reference = table.elements[index]
                     if (reference == NULL_REFERENCE) throw Trap(TrapKind.UninitializedElement)
                     val callee = store.functions[reference.toInt()]
                     if (callee.type != expected) throw Trap(TrapKind.IndirectCallTypeMismatch)
-                    pc = call(callee, pc + 3)
+                    this.fp = fp
+                    pc = call(callee, fp + code[pc + 4], pc + 5)
                     code = compiled.code
+                    regs = stack
+                    fp = this.fp
                 }
 
-                OP_REF_NULL -> {
-                    push(NULL_REFERENCE)
-                    pc++
+                OP_MOVE -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]]
+                    pc += 3
                 }
 
-                OP_REF_IS_NULL -> {
-                    stack[sp - 1] = if (stack[sp - 1] == NULL_REFERENCE) 1L else 0L
-                    pc++
-                }
-
-                OP_REF_FUNC -> {
-                    push(instance.functions[code[pc + 1]].address.toLong())
-                    pc += 2
-                }
-
-                OP_DROP -> {
-                    sp--
-                    pc++
+                OP_CONST -> {
+                    regs[fp + code[pc + 1]] = compiled.constants[code[pc + 2]]
+                    pc += 3
                 }
 
                 OP_SELECT -> {
-                    val condition = popInt()
-                    val second = pop()
-                    if (condition == 0) stack[sp - 1] = second
-                    pc++
-                }
-
-                OP_LOCAL_GET -> {
-                    push(stack[locals + code[pc + 1]])
-                    pc += 2
-                }
-
-                OP_LOCAL_SET -> {
-                    stack[locals + code[pc + 1]] = pop()
-                    pc += 2
-                }
-
-                OP_LOCAL_TEE -> {
-                    stack[locals + code[pc + 1]] = stack[sp - 1]
-                    pc += 2
+                    val chosen = if (regs[fp + code[pc + 4]].toInt() != 0) code[pc + 2] else code[pc + 3]
+                    regs[fp + code[pc + 1]] = regs[fp + chosen]
+                    pc += 5
                 }
 
                 OP_GLOBAL_GET -> {
-                    push(instance.globals[code[pc + 1]].slot)
-                    pc += 2
+                    regs[fp + code[pc + 1]] = instance.globals[code[pc + 2]].slot
+                    pc += 3
                 }
 
                 OP_GLOBAL_SET -> {
-                    instance.globals[code[pc + 1]].slot = pop()
-                    pc += 2
+                    instance.globals[code[pc + 2]].slot = regs[fp + code[pc + 1]]
+                    pc += 3
                 }
 
-                OP_I32_CONST -> {
-                    push(code[pc + 1].toLong())
-                    pc += 2
+                OP_I32_LOAD -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 2]], code[pc + 3], Int.SIZE_BYTES, memory)
+                    regs[fp + code[pc + 1]] = readInt(memory.bytes, at).toLong()
+                    pc += 4
                 }
 
-                OP_I64_CONST -> {
-                    push(compiled.constants[code[pc + 1]])
-                    pc += 2
+                OP_I64_LOAD -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 2]], code[pc + 3], Long.SIZE_BYTES, memory)
+                    regs[fp + code[pc + 1]] = readLittleEndian(memory.bytes, at, Long.SIZE_BYTES)
+                    pc += 4
+                }
+
+                OP_I32_LOAD8_U -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 2]], code[pc + 3], Byte.SIZE_BYTES, memory)
+                    regs[fp + code[pc + 1]] = (memory.bytes[at].toInt() and BYTE_MASK).toLong()
+                    pc += 4
+                }
+
+                OP_I32_STORE -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 1]], code[pc + 3], Int.SIZE_BYTES, memory)
+                    writeLittleEndian(memory.bytes, at, Int.SIZE_BYTES, regs[fp + code[pc + 2]])
+                    pc += 4
+                }
+
+                OP_I64_STORE -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 1]], code[pc + 3], Long.SIZE_BYTES, memory)
+                    writeLittleEndian(memory.bytes, at, Long.SIZE_BYTES, regs[fp + code[pc + 2]])
+                    pc += 4
+                }
+
+                OP_I32_STORE8 -> {
+                    val memory = instance.memories[0]
+                    val at = address(regs[fp + code[pc + 1]], code[pc + 3], Byte.SIZE_BYTES, memory)
+                    memory.bytes[at] = regs[fp + code[pc + 2]].toByte()
+                    pc += 4
+                }
+
+                OP_LOAD -> {
+                    load(LOAD_OPS[code[pc + 4]], regs, fp, code[pc + 1], code[pc + 2], code[pc + 3])
+                    pc += 5
+                }
+
+                OP_STORE -> {
+                    store(STORE_OPS[code[pc + 4]], regs[fp + code[pc + 1]], regs[fp + code[pc + 2]], code[pc + 3])
+                    pc += 5
+                }
+
+                OP_UNARY -> {
+                    regs[fp + code[pc + 1]] = unary(NUMERIC_OPS[code[pc + 3]], regs[fp + code[pc + 2]])
+                    pc += 4
+                }
+
+                OP_BINARY -> {
+                    regs[fp + code[pc + 1]] = binary(NUMERIC_OPS[code[pc + 4]], regs[fp + code[pc + 2]], regs[fp + code[pc + 3]])
+                    pc += 5
+                }
+
+                OP_I32_ADD_IMM -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() + code[pc + 3]).toLong()
+                    pc += 4
+                }
+
+                OP_I64_ADD_IMM -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] + code[pc + 3]
+                    pc += 4
+                }
+
+                OP_I32_EQZ -> {
+                    regs[fp + code[pc + 1]] = if (regs[fp + code[pc + 2]].toInt() == 0) TRUE else FALSE
+                    pc += 3
+                }
+
+                OP_I64_EQZ -> {
+                    regs[fp + code[pc + 1]] = if (regs[fp + code[pc + 2]] == 0L) TRUE else FALSE
+                    pc += 3
+                }
+
+                OP_I32_WRAP_I64 -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]].toInt().toLong()
+                    pc += 3
+                }
+
+                OP_I64_EXTEND_I32_S -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]].toInt().toLong()
+                    pc += 3
+                }
+
+                OP_I64_EXTEND_I32_U -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] and U32_MASK
+                    pc += 3
+                }
+
+                OP_I32_ADD -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() + regs[fp + code[pc + 3]].toInt()).toLong()
+                    pc += 4
+                }
+
+                OP_I32_SUB -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() - regs[fp + code[pc + 3]].toInt()).toLong()
+                    pc += 4
+                }
+
+                OP_I32_MUL -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() * regs[fp + code[pc + 3]].toInt()).toLong()
+                    pc += 4
+                }
+
+                OP_I32_AND -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() and regs[fp + code[pc + 3]].toInt()).toLong()
+                    pc += 4
+                }
+
+                OP_I32_OR -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() or regs[fp + code[pc + 3]].toInt()).toLong()
+                    pc += 4
+                }
+
+                OP_I32_XOR -> {
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() xor regs[fp + code[pc + 3]].toInt()).toLong()
+                    pc += 4
+                }
+
+                OP_I32_SHL -> {
+                    val shift = regs[fp + code[pc + 3]].toInt() and I32_SHIFT_MASK
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() shl shift).toLong()
+                    pc += 4
+                }
+
+                OP_I32_SHR_S -> {
+                    val shift = regs[fp + code[pc + 3]].toInt() and I32_SHIFT_MASK
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() shr shift).toLong()
+                    pc += 4
+                }
+
+                OP_I32_SHR_U -> {
+                    val shift = regs[fp + code[pc + 3]].toInt() and I32_SHIFT_MASK
+                    regs[fp + code[pc + 1]] = (regs[fp + code[pc + 2]].toInt() ushr shift).toLong()
+                    pc += 4
+                }
+
+                OP_I64_ADD -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] + regs[fp + code[pc + 3]]
+                    pc += 4
+                }
+
+                OP_I64_SUB -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] - regs[fp + code[pc + 3]]
+                    pc += 4
+                }
+
+                OP_I64_MUL -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] * regs[fp + code[pc + 3]]
+                    pc += 4
+                }
+
+                OP_I64_AND -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] and regs[fp + code[pc + 3]]
+                    pc += 4
+                }
+
+                OP_I64_OR -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] or regs[fp + code[pc + 3]]
+                    pc += 4
+                }
+
+                OP_I64_XOR -> {
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] xor regs[fp + code[pc + 3]]
+                    pc += 4
+                }
+
+                OP_I64_SHL -> {
+                    val shift = regs[fp + code[pc + 3]].toInt() and I64_SHIFT_MASK
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] shl shift
+                    pc += 4
+                }
+
+                OP_I64_SHR_S -> {
+                    val shift = regs[fp + code[pc + 3]].toInt() and I64_SHIFT_MASK
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] shr shift
+                    pc += 4
+                }
+
+                OP_I64_SHR_U -> {
+                    val shift = regs[fp + code[pc + 3]].toInt() and I64_SHIFT_MASK
+                    regs[fp + code[pc + 1]] = regs[fp + code[pc + 2]] ushr shift
+                    pc += 4
+                }
+
+                // The hottest compare-and-branch forms; the rest are in [other]. Every branch of
+                // this `when` is a constant, so that it compiles to one jump table.
+                OP_BR_I32_COMPARE + COMPARE_LT_S -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() < regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
+                }
+
+                OP_BR_I32_COMPARE + COMPARE_GE_S -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() >= regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
+                }
+
+                OP_BR_I32_COMPARE + COMPARE_EQ -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() == regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
+                }
+
+                OP_BR_I32_COMPARE + COMPARE_NE -> {
+                    pc = if (regs[fp + code[pc + 1]].toInt() != regs[fp + code[pc + 2]].toInt()) code[pc + 3] else pc + 4
                 }
 
                 else -> {
-                    when {
-                        op >= OP_NUMERIC -> numeric(op)
-                        op >= OP_STORE -> store(STORE_OPS[op - OP_STORE], code[pc + 1])
-                        op >= OP_LOAD -> load(LOAD_OPS[op - OP_LOAD], code[pc + 1])
-                        else -> tableOrMemory(op, code, pc)
-                    }
-                    pc += width(op)
+                    pc = other(op, code, pc, regs, fp)
                 }
             }
         }
     }
 
-    /** The size, immediates included, of an instruction that does not change the control flow. */
-    private fun width(op: Int): Int =
+    /** The comparisons, the other compare-and-branch forms and [tableOrMemory]; returns the next pc. */
+    private fun other(
+        op: Int,
+        code: IntArray,
+        pc: Int,
+        regs: LongArray,
+        fp: Int,
+    ): Int =
         when (op) {
-            OP_TABLE_INIT, OP_TABLE_COPY -> THREE_WORDS
-            OP_MEMORY_SIZE, OP_MEMORY_GROW, OP_MEMORY_COPY, OP_MEMORY_FILL -> 1
-            else -> if (op >= OP_NUMERIC) 1 else 2
-        }
+            in OP_I32_COMPARE until OP_I64_COMPARE -> {
+                val holds = compareI32(op - OP_I32_COMPARE, regs[fp + code[pc + 2]].toInt(), regs[fp + code[pc + 3]].toInt())
+                regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
+                pc + 4
+            }
 
-    private fun numeric(op: Int) {
-        val operator = NUMERIC_OPS[op - OP_NUMERIC]
-        if (operator.operandCount == 1) {
-            stack[sp - 1] = unary(operator, stack[sp - 1])
-        } else {
-            val b = pop()
-            stack[sp - 1] = binary(operator, stack[sp - 1], b)
+            in OP_I64_COMPARE until OP_BR_I32_COMPARE -> {
+                val holds = compareI64(op - OP_I64_COMPARE, regs[fp + code[pc + 2]], regs[fp + code[pc + 3]])
+                regs[fp + code[pc + 1]] = if (holds) TRUE else FALSE
+                pc + 4
+            }
+
+            in OP_BR_I32_COMPARE until OP_BR_I64_COMPARE -> {
+                val holds = compareI32(op - OP_BR_I32_COMPARE, regs[fp + code[pc + 1]].toInt(), regs[fp + code[pc + 2]].toInt())
+                if (holds) code[pc + 3] else pc + 4
+            }
+
+            in OP_BR_I64_COMPARE until OPCODE_COUNT -> {
+                val holds = compareI64(op - OP_BR_I64_COMPARE, regs[fp + code[pc + 1]], regs[fp + code[pc + 2]])
+                if (holds) code[pc + 3] else pc + 4
+            }
+
+            else -> {
+                tableOrMemory(op, code, pc, regs, fp)
+                pc + 1 + operandCount(op)
+            }
         }
-    }
 
     private val memory: MemoryInstance get() = instance.memories[0]
 
-    /** The address of an access of [bytes] bytes, popped from the stack and offset; traps when it is out of bounds. */
-    private fun address(
-        offset: Int,
-        bytes: Int,
-        memory: MemoryInstance,
-    ): Int {
-        val effective = popInt().toUnsignedLong() + offset.toUnsignedLong()
-        if (effective + bytes > memory.bytes.size) throw Trap(TrapKind.MemoryOutOfBounds)
-        return effective.toInt()
-    }
-
     private fun load(
         op: LoadOp,
+        regs: LongArray,
+        fp: Int,
+        destination: Int,
+        address: Int,
         offset: Int,
     ) {
         val memory = memory
-        val at = address(offset, op.bytes, memory)
+        val at = address(regs[fp + address], offset, op.bytes, memory)
         val raw = readLittleEndian(memory.bytes, at, op.bytes)
-        push(
+        regs[fp + destination] =
             when (op) {
                 LoadOp.I32Load, LoadOp.F32Load, LoadOp.I64Load32S -> raw.toInt().toLong()
                 LoadOp.I64Load, LoadOp.F64Load, LoadOp.I64Load32U -> raw
                 LoadOp.I32Load8S, LoadOp.I64Load8S -> raw.toByte().toLong()
                 LoadOp.I32Load16S, LoadOp.I64Load16S -> raw.toShort().toLong()
                 LoadOp.I32Load8U, LoadOp.I32Load16U, LoadOp.I64Load8U, LoadOp.I64Load16U -> raw
-            },
-        )
+            }
     }
 
     private fun store(
         op: StoreOp,
+        address: Long,
+        value: Long,
         offset: Int,
     ) {
-        val value = pop()
         val memory = memory
-        val at = address(offset, op.bytes, memory)
-        val bytes = memory.bytes
-        for (index in 0 until op.bytes) bytes[at + index] = (value ushr (index * BITS_PER_BYTE)).toByte()
+        val at = address(address, offset, op.bytes, memory)
+        writeLittleEndian(memory.bytes, at, op.bytes, value)
     }
 
-    /** A table or bulk memory instruction at [pc]; its immediates, if any, follow it in [code]. */
+    /** A table, reference or bulk memory instruction at [pc]; its operands follow it in [code]. */
     private fun tableOrMemory(
         op: Int,
         code: IntArray,
         pc: Int,
+        regs: LongArray,
+        fp: Int,
     ) {
-        val first = if (width(op) > 1) code[pc + 1] else 0
-        val second = if (width(op) > 2) code[pc + 2] else 0
+        val first = if (operandCount(op) > 0) code[pc + 1] else 0
+        val second = if (operandCount(op) > 1) code[pc + 2] else 0
+        val third = if (operandCount(op) > 2) code[pc + 3] else 0
         when (op) {
+            OP_REF_NULL -> {
+                regs[fp + first] = NULL_REFERENCE
+            }
+
+            OP_REF_IS_NULL -> {
+                regs[fp + first] = if (regs[fp + second] == NULL_REFERENCE) TRUE else FALSE
+            }
+
+            OP_REF_FUNC -> {
+                regs[fp + first] = instance.functions[second].address.toLong()
+            }
+
             OP_TABLE_GET -> {
-                val table = instance.tables[first]
-                val index = popInt()
+                val table = instance.tables[third]
+                val index = regs[fp + second].toInt()
                 if (index.toUnsignedLong() >= table.elements.size) throw Trap(TrapKind.TableOutOfBounds)
-                push(table.elements[index])
+                regs[fp + first] = table.elements[index]
             }
 
             OP_TABLE_SET -> {
-                val table = instance.tables[first]
-                val value = pop()
-                val index = popInt()
+                val table = instance.tables[third]
+                val index = regs[fp + first].toInt()
                 if (index.toUnsignedLong() >= table.elements.size) throw Trap(TrapKind.TableOutOfBounds)
-                table.elements[index] = value
+                table.elements[index] = regs[fp + second]
             }
 
             OP_TABLE_SIZE -> {
-                push(
-                    instance.tables[first]
-                        .elements.size
-                        .toLong(),
-                )
+                regs[fp + first] = instance.tables[second].elements.size.toLong()
             }
 
             OP_TABLE_GROW -> {
-                val delta = popInt().toUnsignedLong()
-                val initial = pop()
-                push(instance.tables[first].grow(delta, initial).toLong())
+                val delta = regs[fp + third].toInt().toUnsignedLong()
+                regs[fp + first] = instance.tables[code[pc + 4]].grow(delta, regs[fp + second]).toLong()
             }
 
             OP_TABLE_FILL -> {
-                val table = instance.tables[first]
-                val count = popInt()
-                val value = pop()
-                val start = popInt()
+                val table = instance.tables[code[pc + 4]]
+                val start = regs[fp + first].toInt()
+                val count = regs[fp + third].toInt()
                 if (outOfRange(start, count, table.elements.size)) throw Trap(TrapKind.TableOutOfBounds)
-                table.elements.fill(value, start, start + count)
+                table.elements.fill(regs[fp + second], start, start + count)
             }
 
             OP_TABLE_COPY -> {
-                val destination = instance.tables[first]
-                val source = instance.tables[second]
-                val count = popInt()
-                val from = popInt()
-                val to = popInt()
+                val destination = instance.tables[code[pc + 4]]
+                val source = instance.tables[code[pc + 5]]
+                val to = regs[fp + first].toInt()
+                val from = regs[fp + second].toInt()
+                val count = regs[fp + third].toInt()
                 if (outOfRange(from, count, source.elements.size) || outOfRange(to, count, destination.elements.size)) {
                     throw Trap(TrapKind.TableOutOfBounds)
                 }
@@ -479,10 +600,9 @@ internal class Interpreter(
             }
 
             OP_TABLE_INIT -> {
-                val count = popInt()
-                val from = popInt()
-                val to = popInt()
-                initTable(instance.tables[second], instance.elements[first] ?: EMPTY_SEGMENT, to, from, count)
+                val segment = instance.elements[code[pc + 4]] ?: EMPTY_SEGMENT
+                val table = instance.tables[code[pc + 5]]
+                initTable(table, segment, regs[fp + first].toInt(), regs[fp + second].toInt(), regs[fp + third].toInt())
             }
 
             OP_ELEM_DROP -> {
@@ -490,27 +610,26 @@ internal class Interpreter(
             }
 
             OP_MEMORY_SIZE -> {
-                push(memory.pages.toLong())
+                regs[fp + first] = memory.pages.toLong()
             }
 
             OP_MEMORY_GROW -> {
-                push(memory.grow(popInt().toUnsignedLong()).toLong())
+                regs[fp + first] = memory.grow(regs[fp + second].toInt().toUnsignedLong()).toLong()
             }
 
             OP_MEMORY_FILL -> {
                 val memory = memory
-                val count = popInt()
-                val value = popInt().toByte()
-                val start = popInt()
+                val start = regs[fp + first].toInt()
+                val count = regs[fp + third].toInt()
                 if (outOfRange(start, count, memory.bytes.size)) throw Trap(TrapKind.MemoryOutOfBounds)
-                memory.bytes.fill(value, start, start + count)
+                memory.bytes.fill(regs[fp + second].toInt().toByte(), start, start + count)
             }
 
             OP_MEMORY_COPY -> {
                 val memory = memory
-                val count = popInt()
-                val from = popInt()
-                val to = popInt()
+                val to = regs[fp + first].toInt()
+                val from = regs[fp + second].toInt()
+                val count = regs[fp + third].toInt()
                 if (outOfRange(from, count, memory.bytes.size) || outOfRange(to, count, memory.bytes.size)) {
                     throw Trap(TrapKind.MemoryOutOfBounds)
                 }
@@ -518,10 +637,8 @@ internal class Interpreter(
             }
 
             OP_MEMORY_INIT -> {
-                val count = popInt()
-                val from = popInt()
-                val to = popInt()
-                initMemory(memory, instance.data[first] ?: EMPTY_DATA, to, from, count)
+                val data = instance.data[code[pc + 4]] ?: EMPTY_DATA
+                initMemory(memory, data, regs[fp + first].toInt(), regs[fp + second].toInt(), regs[fp + third].toInt())
             }
 
             OP_DATA_DROP -> {
@@ -529,15 +646,32 @@ internal class Interpreter(
             }
 
             else -> {
-                throw IllegalStateException("unknown internal opcode $op")
+                throw IllegalStateException("unknown internal opcode ${opcodeName(op)}")
             }
         }
     }
-
-    private companion object {
-        const val THREE_WORDS = 3
-    }
 }
+
+/** The effective address of an access of [bytes] bytes at [base] plus [offset], both unsigned; traps when it is out of bounds. */
+private fun address(
+    base: Long,
+    offset: Int,
+    bytes: Int,
+    memory: MemoryInstance,
+): Int {
+    val effective = base.toInt().toUnsignedLong() + offset.toUnsignedLong()
+    if (effective + bytes > memory.bytes.size) throw Trap(TrapKind.MemoryOutOfBounds)
+    return effective.toInt()
+}
+
+private fun readInt(
+    bytes: ByteArray,
+    at: Int,
+): Int =
+    (bytes[at].toInt() and BYTE_MASK) or
+        ((bytes[at + 1].toInt() and BYTE_MASK) shl SECOND_BYTE_SHIFT) or
+        ((bytes[at + 2].toInt() and BYTE_MASK) shl THIRD_BYTE_SHIFT) or
+        ((bytes[at + 3].toInt() and BYTE_MASK) shl FOURTH_BYTE_SHIFT)
 
 /** Reads [count] bytes (at most 8) at [at] as a little-endian unsigned number. */
 private fun readLittleEndian(
@@ -551,3 +685,51 @@ private fun readLittleEndian(
     }
     return value
 }
+
+/** Writes the low [count] bytes of [value] at [at], little-endian. */
+private fun writeLittleEndian(
+    bytes: ByteArray,
+    at: Int,
+    count: Int,
+    value: Long,
+) {
+    for (index in 0 until count) bytes[at + index] = (value ushr (index * BITS_PER_BYTE)).toByte()
+}
+
+/** Integer comparison number [comparison] (see [COMPARE_EQ]) of two i32 values. */
+private fun compareI32(
+    comparison: Int,
+    a: Int,
+    b: Int,
+): Boolean =
+    when (comparison) {
+        COMPARE_EQ -> a == b
+        COMPARE_NE -> a != b
+        COMPARE_LT_S -> a < b
+        COMPARE_LT_U -> a.toUInt() < b.toUInt()
+        COMPARE_GT_S -> a > b
+        COMPARE_GT_U -> a.toUInt() > b.toUInt()
+        COMPARE_LE_S -> a <= b
+        COMPARE_LE_U -> a.toUInt() <= b.toUInt()
+        COMPARE_GE_S -> a >= b
+        else -> a.toUInt() >= b.toUInt()
+    }
+
+/** Integer comparison number [comparison] (see [COMPARE_EQ]) of two i64 values. */
+private fun compareI64(
+    comparison: Int,
+    a: Long,
+    b: Long,
+): Boolean =
+    when (comparison) {
+        COMPARE_EQ -> a == b
+        COMPARE_NE -> a != b
+        COMPARE_LT_S -> a < b
+        COMPARE_LT_U -> a.toULong() < b.toULong()
+        COMPARE_GT_S -> a > b
+        COMPARE_GT_U -> a.toULong() > b.toULong()
+        COMPARE_LE_S -> a <= b
+        COMPARE_LE_U -> a.toULong() <= b.toULong()
+        COMPARE_GE_S -> a >= b
+        else -> a.toULong() >= b.toULong()
+    }
