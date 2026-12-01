@@ -9,12 +9,18 @@ KWA is not Kotlin/Wasm. Kotlin/Wasm compiles Kotlin *to* WebAssembly. KWA does t
 KWA has passed Phase 0 of the [roadmap](#phased-roadmap) and is working on Phase 1. It decodes a WebAssembly 2.0 binary (without SIMD), rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter over register bytecode with fused instructions: instantiation, linking, calls, memory, tables, globals and traps, with an optional gas limit and memory cap per store. The decoder, the validator and the interpreter pass the official core tests outside `simd/` (25 241 executing commands plus the malformed and invalid modules). `kwa run` runs WASI preview 1 commands with host or in-memory directories, environment variables and arguments, and passes all 72 preview 1 tests of the official [WASI testsuite](https://github.com/WebAssembly/wasi-testsuite) ([docs/wasi.md](docs/wasi.md)); preview 2 and `wasi:http` wait for the Component Model (T20).
 
 ```sh
-./gradlew check                                   # build and run the tests
-./gradlew :cli:linkReleaseExecutableMacosArm64    # or :cli:linkReleaseExecutableLinuxX64
+mise install                                      # JDK 21, Python, wasm-tools, wasmtime (mise.toml)
+mise run build-macos                              # or build-linux: unit tests and the release executable
+mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 cli/build/bin/macosArm64/releaseExecutable/kwa.kexe inspect testdata/exports.wasm
 cli/build/bin/macosArm64/releaseExecutable/kwa.kexe validate testdata/exports.wasm
 cli/build/bin/macosArm64/releaseExecutable/kwa.kexe run testdata/run.wasm fac 20
 ```
+
+Install [mise](https://mise.jdx.dev/), then `mise install` in the repository root. `mise run` lists
+the tasks that wrap the Gradle and test commands; the scripts themselves are unchanged.
+clang is the platform compiler (Xcode on macOS, the distribution's on Linux) and is not installed
+by mise.
 
 - [docs/usage.md](docs/usage.md) — building, the `kwa` command, tests, limits.
 - [docs/decoder.md](docs/decoder.md) — what the binary decoder accepts and how it reports malformed input.
@@ -151,7 +157,7 @@ KWA’s *host* toolchain is Kotlin/Native. KWA’s *guest* toolchain is whatever
 
 LLVM shows up twice, in different roles: Kotlin/Native uses LLVM to build *KWA itself*; some guests (Rust, C/C++, Zig) use LLVM (often via LLD’s Wasm backend or wasi-sdk) to build *modules that KWA runs*. KWA does not need to embed LLVM in the MVP interpreter. An LLVM-based AOT backend is an option later, similar to Wasmer’s LLVM compiler, and should be compared against a simpler native lowering first.
 
-A practical developer setup: a recent Kotlin/Native toolchain, the official [spec](https://github.com/WebAssembly/spec) and [wasi-testsuite](https://github.com/WebAssembly/wasi-testsuite) checkouts, `wasm-tools` for inspect/validate/convert, and at least one reference engine (Wasmtime) for differential tests. wasi-sdk, Rust `wasm32-wasip1`, and the [Kotlin/Wasm WASI template](https://github.com/Kotlin/kotlin-wasm-wasi-template) provide guest fixtures.
+A practical developer setup: [mise](https://mise.jdx.dev/) with the versions in [`mise.toml`](mise.toml) (`mise install`, then `mise run` for the tasks), the official [spec](https://github.com/WebAssembly/spec) and [wasi-testsuite](https://github.com/WebAssembly/wasi-testsuite) checkouts, `wasm-tools` for inspect/validate/convert, and Wasmtime for differential tests. The pinned versions and the reason each tool is here are in [toolchain.md](toolchain.md). wasi-sdk, Rust `wasm32-wasip1`, and the [Kotlin/Wasm WASI template](https://github.com/Kotlin/kotlin-wasm-wasi-template) provide guest fixtures.
 
 ## Testing strategy
 
@@ -163,7 +169,7 @@ Correctness comes before speed. The test pyramid should be automated in CI from 
 - **Fuzzing.** Once the decoder and interpreter are stable, add structure-aware fuzzing (for example [wasm-smith](https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-smith) modules) against validate, instantiate, and execute. Oracles: “does not crash the host”, “matches the reference engine”, and “validated modules never hit an interpreter panic”. Run fuzzing out of process with resource limits.
 - **Kotlin/Wasm fixtures.** A small suite of `wasmWasi` programs (hello, file I/O, and later exceptions and WasmGC) built with the official toolchain, so regressions in the guest compiler’s actual output are visible.
 - **Unit tests in Kotlin.** Decoder edge cases, bounds checks, ABI lowering, and WASI path sandboxing are cheaper as in-process Kotlin/Native tests than as full `.wast` files.
-- **CI.** Host matrix: at least macOS (Apple Silicon) and Linux x86_64. Jobs: unit tests, spec subset, WASI subset, and a reference-engine differential smoke. Expand, don’t shrink, the required set.
+- **CI.** Linux x86_64 is the gate; when it is green, macOS (Apple Silicon) and Windows run in parallel. Linux and macOS run the unit tests, the smoke test, the official core tests (interpreted and AOT) and the WASI tests. Windows has no build target yet, so that job only installs the mise toolchain and syntax-checks the Python runners. Expand, don’t shrink, the required set.
 
 ## Phased roadmap
 

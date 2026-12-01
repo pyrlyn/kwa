@@ -1,5 +1,8 @@
-# KWA: build, unit tests, the CLI smoke test, the official core tests and the WASI tests on macOS
-# (Apple Silicon) and Linux x86_64.
+# KWA: build, unit tests, the CLI smoke test, the official core tests and the WASI tests.
+# Linux x86_64 runs first and is the gate. When it is green, macOS arm64 (the full suite) and
+# Windows x86_64 run in parallel. Windows has no Kotlin/Native target in this repository, so
+# that job only checks that mise can install the pinned tools and that the Python runners
+# compile; it does not build or run kwa.
 name: ci
 on:
   pull_request:
@@ -10,32 +13,24 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+
 jobs:
-  build:
-    name: ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+  linuxX64:
+    name: linuxX64
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            target: macosArm64
-            link-task: linkReleaseExecutableMacosArm64
-          - runner: ubuntu-26.04
-            target: linuxX64
-            link-task: linkReleaseExecutableLinuxX64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # third_party/spec and third_party/wasi-testsuite: the official tests, pinned by the
           # submodule commits.
           submodules: true
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      # Installs the versions in mise.toml (JDK, Python, wasm-tools, wasmtime) and puts them on PATH.
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
       # The Kotlin/Native compiler and its LLVM toolchain are downloaded here on first use; they
       # change only with the Kotlin version, which is pinned in build.gradle.kts.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -43,27 +38,74 @@ jobs:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}
       # Ahead-of-time compilation (docs/aot.md) builds native code with the clang that the runner
-      # image provides (Xcode's on macOS, the distribution's on Linux); the AOT tests need it.
+      # image provides (the distribution's on Linux, Xcode's on macOS); the AOT tests need it.
+      # clang is not a mise tool, because a version-manager shim changes compile time and the
+      # AOT contract is the platform compiler (docs/aot.md, KWA_CC).
       - name: Show the C compiler
-        run: clang --version
+        run: mise exec -- clang --version
       - name: Build and test
-        run: ./gradlew check :cli:${{ matrix.link-task }} --console=plain
+        run: mise run build-linux
       - name: Smoke test the executable
-        run: scripts/smoke.sh cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe
-      # Converts the .wast scripts of the official tests; the version decides how, so it is pinned.
-      - uses: bytecodealliance/actions/wasm-tools/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
-        with:
-          version: "1.263.0"
+        run: mise run smoke -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
       - name: Official core tests
-        run: python3 scripts/spec.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe
+        run: mise run spec -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
       - name: Official core tests, compiled ahead of time
-        run: python3 scripts/spec.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe --aot
-      # The reference engine of the WASI differential checks; pinned, since its behaviour is the
-      # expected output.
-      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
-        with:
-          version: "50.0.1"
+        run: mise run spec-aot -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
       - name: WASI tests
-        run: python3 scripts/wasi.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe --reference wasmtime
+        run: mise run wasi -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
       - name: WASI guest against wasmtime
-        run: scripts/wasi-guests.sh cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe wasmtime
+        run: mise run wasi-guests -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
+
+  macosArm64:
+    name: macosArm64
+    needs: linuxX64
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # third_party/spec and third_party/wasi-testsuite: the official tests, pinned by the
+          # submodule commits.
+          submodules: true
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}
+      - name: Show the C compiler
+        run: mise exec -- clang --version
+      - name: Build and test
+        run: mise run build-macos
+      - name: Smoke test the executable
+        run: mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+      - name: Official core tests
+        run: mise run spec -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+      - name: Official core tests, compiled ahead of time
+        run: mise run spec-aot -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+      - name: WASI tests
+        run: mise run wasi -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+      - name: WASI guest against wasmtime
+        run: mise run wasi-guests -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+
+  windowsX64:
+    name: windowsX64
+    needs: linuxX64
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - name: Show the pinned tools
+        shell: bash
+        run: |
+          mise exec -- java -version
+          mise exec -- python3 --version
+          mise exec -- wasm-tools --version
+          mise exec -- wasmtime --version
+      - name: Syntax-check the Python test runners
+        shell: bash
+        run: mise run check-scripts

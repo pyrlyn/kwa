@@ -7,6 +7,14 @@ disagrees with it, the README wins; when the README itself looks wrong, ask the 
 If an `AGENTS.md` or `CLAUDE.md` exists higher in the tree, follow it too. On conflict, ask the
 creator.
 
+## Environment
+
+Install [mise](https://mise.jdx.dev/), then in the repository root run `mise install`. That
+installs the JDK, Python, `wasm-tools` and wasmtime at the versions in `mise.toml`.
+`mise run` lists the tasks (`build-macos` / `build-linux`, `check`, `smoke`, `spec`,
+`spec-aot`, `wasi`, `wasi-guests`). clang stays the platform compiler; do not replace it
+with a mise shim (see `docs/aot.md`).
+
 ## Tasks
 
 - Task ids are the ones in the README's implementation task list (`T01` … `T21`). A task that is
@@ -24,9 +32,10 @@ creator.
 - One task, one branch, one pull request into `main`. No stacked pull requests.
 - Write the test (or a minimal failing example) first, then the implementation. Every task has
   tests.
-- Before opening a pull request, build and run every test locally: `./gradlew check`,
-  `scripts/smoke.sh` and `scripts/spec.py` (see [`docs/usage.md`](docs/usage.md#tests)). Put the
-  commands and their output in the pull request description.
+- Before opening a pull request, build and run every test locally: `mise run build-macos`
+  (or `build-linux`), `mise run smoke -- <kwa>` and `mise run spec -- <kwa>` (see
+  [`docs/usage.md`](docs/usage.md#tests)). Put the commands and their output in the pull
+  request description.
 - Commit and push often.
 - Do not merge. The creator merges, by squash, on an explicit command. Never push to `main`
   directly, never use `--admin`, never force-push.
