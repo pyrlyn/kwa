@@ -7,12 +7,16 @@ native code. How execution works is in [execution.md](execution.md), ahead-of-ti
 
 ## Requirements
 
-- macOS on Apple Silicon or Linux on x86_64. Other hosts are not built.
-- A JDK, version 17 or newer, to run Gradle. CI uses Temurin 21.
+- macOS on Apple Silicon or Linux on x86_64. Other hosts are not built. CI also has a Windows
+  job; it only installs the pinned tools and syntax-checks the Python runners, because this
+  repository has no `mingwX64` target and the runtime, AOT loader and shell tests are POSIX.
+- [mise](https://mise.jdx.dev/), then `mise install` in the repository root, for the JDK
+  (Temurin 21), Python 3, `wasm-tools` and wasmtime. Versions are in [`mise.toml`](../mise.toml).
 - On macOS, the Xcode command line tools (the Kotlin/Native linker needs them).
 
-Nothing else is needed to build and to run the unit tests. `./gradlew` downloads Gradle itself, the
-Kotlin Gradle plugin and, on the first native build, the Kotlin/Native compiler into `~/.konan`.
+Nothing else is needed to build and to run the unit tests. `mise run check` (or `./gradlew`)
+downloads Gradle itself, the Kotlin Gradle plugin and, on the first native build, the
+Kotlin/Native compiler into `~/.konan`.
 
 The [official core tests](#official-core-tests) additionally need the `third_party/spec` submodule,
 Python 3 and [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools).
@@ -24,9 +28,12 @@ distribution's. Running an artifact needs no toolchain.
 ## Build
 
 ```sh
-./gradlew :cli:linkReleaseExecutableMacosArm64   # macOS
-./gradlew :cli:linkReleaseExecutableLinuxX64     # Linux
+mise run build-macos   # macOS: unit tests and the release executable
+mise run build-linux   # Linux
 ```
+
+The same Gradle tasks can still be run directly (`./gradlew :cli:linkReleaseExecutableMacosArm64`
+or `linkReleaseExecutableLinuxX64`).
 
 The executable is written to `cli/build/bin/<target>/releaseExecutable/kwa.kexe`, where `<target>`
 is `macosArm64` or `linuxX64`. `.kexe` is the suffix Kotlin/Native gives every executable; the file
@@ -216,7 +223,7 @@ Results go to standard output. Errors go to standard error, prefixed with `kwa:`
 ## Tests
 
 ```sh
-./gradlew check
+mise run check
 ```
 
 runs every unit test for the host target (`macosArm64Test` on macOS, `linuxX64Test` on Linux) with
@@ -227,19 +234,21 @@ The unit tests do not start the linked executable. That is the job of the smoke 
 status for bad input and wrong usage:
 
 ```sh
-scripts/smoke.sh cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
 CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
-(interpreted and with `--aot`) and the WASI tests on macOS arm64 and Linux x86_64 for every pull
-request and every push to `main`.
+(interpreted and with `--aot`) and the WASI tests on Linux x86_64 first, then — only if that job
+is green — the same suite on macOS arm64, in parallel with a Windows job that only installs the
+mise toolchain and syntax-checks the Python runners. Every pull request and every push to `main`
+starts this workflow.
 
 ### WASI tests
 
 ```sh
 git submodule update --init third_party/wasi-testsuite
-python3 scripts/wasi.py cli/build/bin/macosArm64/releaseExecutable/kwa.kexe --reference wasmtime
-scripts/wasi-guests.sh cli/build/bin/macosArm64/releaseExecutable/kwa.kexe wasmtime
+mise run wasi -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+mise run wasi-guests -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
 `scripts/wasi.py` runs the official wasi-testsuite (preview 1), `scripts/wasi-guests.sh` a small
@@ -259,7 +268,7 @@ git submodule update --init
 that execute code through `kwa script`. It prints the execution results per script, then a summary:
 
 ```console
-$ scripts/spec.py cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+$ mise run spec -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 execution, per script: passed failed script
    259      0 address.wast
     73      0 align.wast
@@ -309,8 +318,8 @@ commands), because KWA has no text parser.
 
 Options:
 
-- `scripts/spec.py <kwa> names.wast align.wast` runs only the named scripts (paths relative to
-  `third_party/spec/test/core`).
+- `python3 scripts/spec.py <kwa> names.wast align.wast` runs only the named scripts (paths relative to
+  `third_party/spec/test/core`). The default full run is `mise run spec -- <kwa>`.
 - `--wasm-tools PATH` names the `wasm-tools` executable when it is not on `PATH`.
 - `--aot` runs every module as native code: `kwa script --aot` compiles it ahead of time, writes
   and reloads the artifact, and instantiates from it ([AOT](aot.md#tests)). Slower, since clang runs
@@ -362,4 +371,5 @@ build options.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [decoder.md](decoder.md) are decoded. A module that uses anything
   else, SIMD included, is reported as malformed.
-- Windows is not built.
+- Windows is not built. The Windows CI job does not compile KWA; it only installs the mise
+  toolchain and syntax-checks the Python test runners.

@@ -7,3 +7,6 @@ local.properties
 .DS_Store
 .rtok/
 /testdata/wasi/guest/target/
+
+__pycache__/
+*.pyc

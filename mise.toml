@@ -1,0 +1,50 @@
+# Versions of the tools KWA's tests need. `mise install` in this directory installs them.
+# clang is not listed: ahead-of-time compilation uses the platform compiler (Xcode on macOS,
+# the distribution's on Linux). Gradle is not listed either; the committed wrapper pins 9.7.1.
+
+[tools]
+java = "temurin-21.0.13.1+2.0.LTS"
+python = "3.14.4"
+wasm-tools = "1.263.0"
+wasmtime = "50.0.1"
+
+[tasks.build-linux]
+description = "Unit tests and the release executable on Linux x86_64"
+run = "./gradlew check :cli:linkReleaseExecutableLinuxX64 --console=plain"
+
+[tasks.build-macos]
+description = "Unit tests and the release executable on macOS arm64"
+run = "./gradlew check :cli:linkReleaseExecutableMacosArm64 --console=plain"
+
+[tasks.check]
+description = "Build and run the unit tests for the host target"
+run = "./gradlew check --console=plain"
+
+[tasks.smoke]
+description = "End-to-end check of a built kwa executable"
+usage = 'arg "<kwa>" help="Path to the built kwa executable"'
+run = 'scripts/smoke.sh "${usage_kwa?}"'
+
+[tasks.spec]
+description = "Official WebAssembly core tests, interpreted"
+usage = 'arg "<kwa>" help="Path to the built kwa executable"'
+run = 'python3 scripts/spec.py "${usage_kwa?}"'
+
+[tasks.spec-aot]
+description = "Official WebAssembly core tests, compiled ahead of time"
+usage = 'arg "<kwa>" help="Path to the built kwa executable"'
+run = 'python3 scripts/spec.py "${usage_kwa?}" --aot'
+
+[tasks.wasi]
+description = "Official WASI preview 1 tests, compared with wasmtime"
+usage = 'arg "<kwa>" help="Path to the built kwa executable"'
+run = 'python3 scripts/wasi.py "${usage_kwa?}" --reference wasmtime'
+
+[tasks.wasi-guests]
+description = "WASI guest fixtures compared with wasmtime"
+usage = 'arg "<kwa>" help="Path to the built kwa executable"'
+run = 'scripts/wasi-guests.sh "${usage_kwa?}" wasmtime'
+
+[tasks.check-scripts]
+description = "Syntax-check the Python test runners (no native binary required)"
+run = "python3 -m py_compile scripts/spec.py scripts/wasi.py"

@@ -158,7 +158,7 @@ and the Rust guest's output is identical to Wasmtime's.
   `openat`-style resolution (`O_NOFOLLOW` at every step) and is left for later.
 - `MemoryFileSystem` keeps each file in one array, so a file is at most about 2 GiB; times come
   from the clock it is given (0 when none is).
-- Windows is not built.
+- Windows is not built. The Windows CI job does not compile KWA; it only installs the mise toolchain and syntax-checks the Python test runners.
 
 ## Preview 2, the Component Model and `wasi:http`
 
