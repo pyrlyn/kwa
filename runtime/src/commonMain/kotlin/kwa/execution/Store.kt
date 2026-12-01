@@ -179,7 +179,7 @@ public class Store(
                 }
                 nesting++
                 try {
-                    Interpreter(this).run(function, arguments)
+                    function.native?.call(arguments) ?: Interpreter(this).run(function, arguments)
                 } finally {
                     nesting--
                 }

@@ -8,9 +8,13 @@ import kwa.execution.GlobalInstance
 import kwa.execution.ImportResolver
 import kwa.execution.LinkException
 import kwa.execution.ModuleInstance
+import kwa.execution.PrecompiledCode
 import kwa.execution.Store
 import kwa.execution.Trap
 import kwa.execution.Value
+import kwa.execution.aot.AotException
+import kwa.execution.aot.compileArtifact
+import kwa.execution.aot.loadArtifact
 import kwa.execution.instantiate
 import kwa.module.FunctionType
 import kwa.module.GlobalType
@@ -78,6 +82,7 @@ private class TrapFailure(
 internal fun runScript(
     path: String,
     io: CliIo,
+    aot: Boolean = false,
 ): Int {
     val text =
         try {
@@ -86,7 +91,7 @@ internal fun runScript(
             io.err("kwa: ${failure.message}")
             return EXIT_FAILURE
         }
-    val runner = ScriptRunner(io)
+    val runner = ScriptRunner(io, aot)
     var status = EXIT_OK
     for (line in text.lines()) {
         if (line.isBlank()) continue
@@ -118,6 +123,8 @@ private fun unhex(field: String): String =
 
 private class ScriptRunner(
     private val io: CliIo,
+    /** Whether every module is compiled ahead of time, so that its supported functions run as native code. */
+    private val aot: Boolean,
 ) {
     private val store = Store()
     private val spectest = spectest(store)
@@ -225,18 +232,27 @@ private class ScriptRunner(
         }
 
     private fun instantiate(path: String): Result<ModuleInstance> {
+        var precompiled: PrecompiledCode? = null
         val module =
             try {
-                decodeModule(io.readFile(path)).also { validateModule(it) }
+                val bytes = io.readFile(path)
+                if (aot) {
+                    precompiled = loadArtifact(compileArtifact(bytes).bytes)
+                    precompiled.module
+                } else {
+                    decodeModule(bytes).also { validateModule(it) }
+                }
             } catch (failure: FileReadException) {
                 throw ScriptFailure(failure.message ?: "cannot read $path")
             } catch (failure: ModuleDecodeException) {
                 throw ScriptFailure("malformed module: ${failure.message}")
             } catch (failure: ModuleValidationException) {
                 throw ScriptFailure("invalid module: ${failure.message}")
+            } catch (failure: AotException) {
+                throw ScriptFailure("aot: ${failure.message}")
             }
         return try {
-            Result.success(store.instantiate(module, imports))
+            Result.success(store.instantiate(module, imports, precompiled))
         } catch (failure: LinkException) {
             Result.failure(failure)
         } catch (failure: Trap) {

@@ -38,6 +38,9 @@ internal class WasmFunction(
      */
     val code: CompiledFunction
         get() = compiled ?: compileFunction(instance.module, type, body, instance.store.metered).also { compiled = it }
+
+    /** The function's native code, when the instance was made from an AOT artifact that covers it. */
+    var native: NativeFunction? = null
 }
 
 /**
@@ -100,11 +103,19 @@ public class ModuleInstance internal constructor(
  * failure stays written, including into imported tables and memories.
  *
  * The module must have passed [kwa.validation.validateModule]; an invalid one has undefined results.
+ *
+ * With [precompiled] (loaded by [kwa.execution.aot.loadArtifact] from an artifact of this very
+ * [module]) the functions it covers run as native code; the others run in the interpreter.
+ * Native code does not meter gas, so a store with [StoreLimits.gas] refuses [precompiled]; the
+ * memory cap of [StoreLimits.maxMemoryBytes] applies, as `memory.grow` goes through the store.
  */
 public fun Store.instantiate(
     module: Module,
     imports: ImportResolver = ImportResolver.NONE,
+    precompiled: PrecompiledCode? = null,
 ): ModuleInstance {
+    require(precompiled == null || precompiled.module === module) { "the precompiled code belongs to another module" }
+    require(precompiled == null || !metered) { "native code does not meter gas; a store with gas runs modules in the interpreter" }
     val instance = ModuleInstance(this, module)
     link(instance, imports)
     for ((index, typeIndex) in module.functions.withIndex()) {
@@ -119,6 +130,7 @@ public fun Store.instantiate(
         instance.tables += table
     }
     for (type in module.memories) instance.memories += MemoryInstance(this, type.limits)
+    precompiled?.bind(instance)?.forEach { (index, native) -> (instance.functions[index] as WasmFunction).native = native }
     instance.addExports()
 
     instance.elements =

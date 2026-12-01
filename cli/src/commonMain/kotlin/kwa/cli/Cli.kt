@@ -19,6 +19,13 @@ private const val COMMAND_INSPECT = "inspect"
 private const val COMMAND_VALIDATE = "validate"
 private const val COMMAND_RUN = "run"
 private const val COMMAND_SCRIPT = "script"
+private const val COMMAND_COMPILE = "compile"
+
+/** `kwa run --allow-precompiled`: the file is an artifact of `kwa compile`, as in Wasmtime. */
+internal const val FLAG_ALLOW_PRECOMPILED = "--allow-precompiled"
+
+/** `kwa script --aot`: every module of the script is compiled ahead of time before it is instantiated. */
+internal const val FLAG_AOT = "--aot"
 
 /** `run <file> <export>` before the arguments of the call. */
 private const val RUN_FIXED_OPERANDS = 2
@@ -38,15 +45,29 @@ internal val USAGE =
                                 the given numbers; print each result on its own line.
                                 --gas allows n Wasm instructions, then traps; --max-memory
                                 caps each linear memory.
-      script <file>             Run a test script written by scripts/spec.py.
+      run --allow-precompiled [--max-memory <bytes>] <file.cwasm> <export> [argument...]
+                                The same for an artifact of `kwa compile`: the compiled
+                                functions run as native code. Native code does not meter
+                                gas, so --gas is refused here.
+      compile <file.wasm> [-o <file.cwasm>] [--emit-llvm <file.ll>]
+                                Compile a module ahead of time to native code (needs clang;
+                                see docs/aot.md) and write the artifact; print which
+                                functions stay in the interpreter.
+      script [--aot] <file>     Run a test script written by scripts/spec.py; with --aot
+                                each module is compiled ahead of time first.
       help                      Print this text.
 
     Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
-    or (validate, run) is not a valid one, if the module cannot be instantiated, if the
-    call traps or if a script command fails, 2 on a usage error.
+    or (validate, run, compile) is not a valid one, if an artifact is refused, if the
+    module cannot be instantiated or compiled, if the call traps or if a script command
+    fails, 2 on a usage error.
     """.trimIndent()
 
 internal class FileReadException(
+    message: String,
+) : Exception(message)
+
+internal class FileWriteException(
     message: String,
 ) : Exception(message)
 
@@ -54,6 +75,12 @@ internal class FileReadException(
 internal interface CliIo {
     /** Reads a whole file, or throws [FileReadException]. */
     fun readFile(path: String): ByteArray
+
+    /** Writes a whole file, replacing it, or throws [FileWriteException]. */
+    fun writeFile(
+        path: String,
+        data: ByteArray,
+    )
 
     fun out(line: String)
 
@@ -80,10 +107,12 @@ internal fun runCli(
                 EXIT_USAGE
             } else {
                 val rest = options.rest
-                runExport(rest[0], rest[1], rest.drop(RUN_FIXED_OPERANDS), io, options.limits)
+                runExport(rest[0], rest[1], rest.drop(RUN_FIXED_OPERANDS), io, options.limits, options.precompiled)
             }
         }
         command == COMMAND_SCRIPT && operands.size == 1 -> runScript(operands.single(), io)
+        command == COMMAND_SCRIPT && operands.size == 2 && operands[0] == FLAG_AOT -> runScript(operands[1], io, aot = true)
+        command == COMMAND_COMPILE && operands.isNotEmpty() -> compile(operands, io)
         else -> {
             io.err(USAGE)
             EXIT_USAGE

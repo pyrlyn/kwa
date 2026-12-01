@@ -1,0 +1,51 @@
+package kwa.execution.aot
+
+import kwa.execution.mainFunction
+import kwa.module.Instruction
+import kwa.module.NumericOp
+import kwa.module.ValueType
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+private const val TRIPLE = "arm64-apple-macosx11.0.0"
+
+class LlvmEmitterTest {
+    @Test
+    fun numericFunctionsAreCompiled() {
+        val module =
+            mainFunction(
+                Instruction.LocalGet(0u),
+                Instruction.LocalGet(1u),
+                Instruction.Numeric(NumericOp.I32Add),
+                parameters = listOf(ValueType.I32, ValueType.I32),
+                results = listOf(ValueType.I32),
+            )
+        assertNull(unsupportedReason(module, module.types[0], module.code[0]))
+        val emitted = emitLlvmModule(module, TRIPLE)
+        assertEquals(listOf(0), emitted.compiled)
+        assertEquals(emptyMap(), emitted.fallbacks)
+        assertContains(emitted.text, "target triple = \"$TRIPLE\"")
+        assertContains(emitted.text, "define internal i32 @kwa_f0(ptr %ctx, i32 %p0, i32 %p1)")
+        assertContains(emitted.text, "define void @kwa_entry_0(ptr %ctx, ptr %args, ptr %results)")
+        assertContains(emitted.text, "@kwa_abi_version = constant i32 $AOT_ABI_VERSION")
+    }
+
+    @Test
+    fun recursionIsNeverATailCall() {
+        val module = mainFunction(Instruction.Call(0u))
+        assertContains(emitLlvmModule(module, TRIPLE).text, "notail call void @kwa_f0(ptr %ctx)")
+    }
+
+    @Test
+    fun unsupportedFunctionsAreLeftToTheInterpreter() {
+        val references = mainFunction(Instruction.RefNull(ValueType.FuncRef), Instruction.Drop)
+        assertEquals(mapOf(0 to "reference instructions"), emitLlvmModule(references, TRIPLE).fallbacks)
+        val twoResults =
+            mainFunction(Instruction.I32Const(1), Instruction.I32Const(2), results = listOf(ValueType.I32, ValueType.I32))
+        assertEquals("more than one result", unsupportedReason(twoResults, twoResults.types[0], twoResults.code[0]))
+        val reference = mainFunction(parameters = listOf(ValueType.ExternRef))
+        assertEquals("a parameter, result or local of type externref", unsupportedReason(reference, reference.types[0], reference.code[0]))
+    }
+}
