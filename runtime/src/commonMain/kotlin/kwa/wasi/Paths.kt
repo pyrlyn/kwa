@@ -10,7 +10,7 @@ internal const val MAX_SYMLINK_EXPANSIONS = 40
  * The error for a path that would leave the sandbox. Preview 1 names [Errno.NotCapable] for it, but
  * Wasmtime returns [Errno.Permission], and guests map that to a familiar error ("permission
  * denied") where NotCapable becomes an unknown one; the WASI test suite accepts both. See
- * docs/decisions/0004-wasi-preview1.md.
+ * docs/decisions/0006-wasi-preview1.md.
  */
 internal val SANDBOX_ESCAPE = Errno.Permission
 

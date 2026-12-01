@@ -65,8 +65,8 @@ private const val STDERR = 2
  * [start] for a command or [bind] followed by calls to the exports for a reactor.
  *
  * Calls that preview 1 defines but KWA does not implement (sockets, `proc_raise`) are still
- * provided, so that modules importing them link, and return [Errno.NotSupported] or
- * [Errno.NoSys]. Not thread-safe; one [Wasi] serves one instance.
+ * provided, so that modules importing them link: the socket calls return [Errno.NotSocket]
+ * (or [Errno.BadFd] for a descriptor that does not exist) and `proc_raise` returns [Errno.NoSys]. Not thread-safe; one [Wasi] serves one instance.
  */
 public class Wasi(
     private val config: WasiConfig,

@@ -1,5 +1,5 @@
-# KWA: build, unit tests, the CLI smoke test and the official core tests on macOS (Apple Silicon)
-# and Linux x86_64.
+# KWA: build, unit tests, the CLI smoke test, the official core tests and the WASI tests on macOS
+# (Apple Silicon) and Linux x86_64.
 name: ci
 on:
   pull_request:
@@ -28,7 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # third_party/spec: the official tests, pinned by the submodule commit.
+          # third_party/spec and third_party/wasi-testsuite: the official tests, pinned by the
+          # submodule commits.
           submodules: true
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -51,3 +52,12 @@ jobs:
           version: "1.263.0"
       - name: Official core tests
         run: python3 scripts/spec.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe
+      # The reference engine of the WASI differential checks; pinned, since its behaviour is the
+      # expected output.
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: "50.0.1"
+      - name: WASI tests
+        run: python3 scripts/wasi.py cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe --reference wasmtime
+      - name: WASI guest against wasmtime
+        run: scripts/wasi-guests.sh cli/build/bin/${{ matrix.target }}/releaseExecutable/kwa.kexe wasmtime

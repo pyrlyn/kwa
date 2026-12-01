@@ -52,8 +52,9 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | `Trap` | Execution stopped; `kind` is a `TrapKind` whose `message` is the wording of the official tests. |
 | `LinkException` | An import is missing (`unknown import`) or has another type (`incompatible import type`). |
 
-A host function that throws a `Trap` traps the guest with it; any other exception becomes a trap of
-kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
+A host function that throws a `Trap` traps the guest with it; one that throws a `HostExit` (WASI's
+`proc_exit` throws `WasiExit`) stops the guest and reaches the caller of `invoke` unchanged; any
+other exception becomes a trap of kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
 usable, with whatever the guest wrote before it.
 
 `instantiate` expects a module that passed `validateModule`; it does not validate again.
