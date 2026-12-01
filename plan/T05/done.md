@@ -1,6 +1,6 @@
 # T05. Done
 
-Pull request: see the T05 pull request into `main` (branch `t05-wasi`).
+Pull request: https://github.com/pyrlyn/kwa/pull/9
 
 ## What was done
 
