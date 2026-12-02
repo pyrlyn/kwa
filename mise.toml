@@ -2,6 +2,8 @@
 # clang is not listed: ahead-of-time compilation uses the platform compiler (Xcode on macOS,
 # the distribution's on Linux). Gradle is not listed either; the committed wrapper pins 9.7.1.
 
+min_version = "2026.11.14"
+
 [tools]
 java = "temurin-21.0.13.1+2.0.LTS"
 python = "3.14.4"
