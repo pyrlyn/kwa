@@ -89,6 +89,11 @@ println(stdout.text())
 - `HostFileSystem` maps such a path onto `root/<components>` and uses POSIX calls; the last
   component is opened with `O_NOFOLLOW`, directory listings are sorted by name, and reads and
   writes are positioned (`pread`/`pwrite`), with the file offset kept by KWA.
+- Calls whose C types differ in width between platforms (`mkdir` takes a `mode_t`, 16 bits on
+  macOS and 32 bits on Linux) go through `internal expect` helpers such as `hostMakeDirectory`,
+  implemented in `macosMain` and `linuxMain`. That keeps the shared `nativeMain` metadata
+  compiling (`./gradlew :runtime:compileNativeMainKotlinMetadata`, part of `./gradlew check`), so a
+  consumer can depend on KWA from its own shared native source set.
 - Rights follow Wasmtime: a file is readable or writable when the rights asked for in `path_open`
   include a reading or a writing right, each new descriptor gets the rights asked for masked by its
   directory's inheriting rights, and `fd_fdstat_set_rights` can only remove rights.

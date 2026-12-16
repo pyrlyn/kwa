@@ -25,7 +25,6 @@ import platform.posix.closedir
 import platform.posix.errno
 import platform.posix.fsync
 import platform.posix.ftruncate
-import platform.posix.mkdir
 import platform.posix.open
 import platform.posix.opendir
 import platform.posix.pread
@@ -131,7 +130,7 @@ public class HostFileSystem(
     }
 
     override fun createDirectory(path: List<String>) {
-        if (mkdir(host(path), NEW_DIRECTORY_MODE.convert()) != 0) throw lastError(path)
+        if (!hostMakeDirectory(host(path), NEW_DIRECTORY_MODE)) throw lastError(path)
     }
 
     override fun removeDirectory(path: List<String>) {
@@ -250,4 +249,15 @@ internal expect fun hostSetFileTimes(
     fd: Int,
     accessed: TimeChange,
     modified: TimeChange,
+): Boolean
+
+/**
+ * `mkdir` of a host path with [mode] (narrowed by the umask); false with `errno` set if it fails.
+ *
+ * `mode_t` is 16 bits wide on macOS and 32 bits on Linux, so shared native code cannot convert to
+ * it: the conversion lives in each platform source set.
+ */
+internal expect fun hostMakeDirectory(
+    path: String,
+    mode: Int,
 ): Boolean

@@ -22,6 +22,7 @@ import platform.posix.fstat
 import platform.posix.futimens
 import platform.posix.link
 import platform.posix.lstat
+import platform.posix.mkdir
 import platform.posix.stat
 import platform.posix.syscall
 import platform.posix.timespec
@@ -107,3 +108,8 @@ internal actual fun hostSetFileTimes(
         times[1].set(modified, LINUX_UTIME_NOW, LINUX_UTIME_OMIT)
         futimens(fd, times) == 0
     }
+
+internal actual fun hostMakeDirectory(
+    path: String,
+    mode: Int,
+): Boolean = mkdir(path, mode.convert()) == 0
