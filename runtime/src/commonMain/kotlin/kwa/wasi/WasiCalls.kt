@@ -841,7 +841,8 @@ internal class WasiCalls(
                     if (clock == null || now == null) {
                         ready += Event(userdata, type, Errno.Invalid)
                     } else {
-                        val timeout = memory.i64(at + SUBSCRIPTION_CLOCK_TIMEOUT)
+                        // A u64 of nanoseconds: one above 2^63 - 1 (292 years) is clamped, not read as negative.
+                        val timeout = memory.i64(at + SUBSCRIPTION_CLOCK_TIMEOUT).let { if (it < 0) Long.MAX_VALUE else it }
                         val absolute = memory.u16(at + SUBSCRIPTION_CLOCK_FLAGS) and SUBSCRIPTION_CLOCK_ABSOLUTE != 0
                         timers += userdata to maxOf(0L, if (absolute) timeout - now else timeout)
                     }
