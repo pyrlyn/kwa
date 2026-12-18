@@ -36,7 +36,8 @@ $ kwa run --dir ./data::/data --env GREETING=hello guest.wasm -- /data a b
 
 A usage error (a bad option, a missing host directory) exits with 2, a module that does not link
 or has no `_start` with 1, a trap with 1, and otherwise the guest's own status. The guest's standard
-streams are KWA's; nothing of KWA's own is written to standard output.
+streams are KWA's; nothing of KWA's own is written to standard output. A command that exports no
+`memory` still runs; a WASI call that takes a pointer then returns `fault`.
 
 WASI is off unless a guest imports it: a module without `wasi_snapshot_preview1` imports runs
 exactly as before, and nothing is given to a guest that `--dir`, `--memdir` and `--env` do not name.

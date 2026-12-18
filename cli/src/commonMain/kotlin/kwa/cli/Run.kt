@@ -65,14 +65,16 @@ internal fun runModule(
     return try {
         val store = Store(options.limits)
         val instance = store.instantiate(module, wasi.imports(store), code)
+        // A module without a memory still runs; a WASI call that needs one then fails with `fault`.
+        if (instance.export(MEMORY_EXPORT) is MemoryInstance) wasi.bind(instance)
         if (options.export == null) {
             if (instance.export(START_EXPORT) !is FunctionInstance) {
                 io.err("kwa: $path: no exported function ${quote(START_EXPORT)}; name an export to call")
                 return EXIT_FAILURE
             }
-            return wasi.start(instance)
+            instance.invoke(START_EXPORT)
+            return EXIT_OK
         }
-        if (instance.export(MEMORY_EXPORT) is MemoryInstance) wasi.bind(instance)
         callExport(path, instance, options.export, options.arguments, io)
     } catch (failure: LinkException) {
         io.err("kwa: $path: cannot link: ${failure.message}")
