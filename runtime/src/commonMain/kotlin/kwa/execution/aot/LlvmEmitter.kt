@@ -13,7 +13,7 @@ import kwa.module.StoreOp
 import kwa.module.ValueType
 
 // Lowers validated Wasm functions to LLVM IR in its text form. The design is in
-// docs/decisions/0004-aot-compilation.md; in short:
+// docs/decisions/0007-aot-compilation.md; in short:
 //
 // - Every supported function becomes `internal @kwa_f<index>(ptr %ctx, <parameters>)` with the
 //   natural LLVM types (i32, i64, float, double) and at most one result, plus an exported
