@@ -1,6 +1,7 @@
 package kwa.execution.aot
 
 import kwa.execution.TrapKind
+import kwa.execution.exceedsFrame
 import kwa.module.BlockType
 import kwa.module.FunctionBody
 import kwa.module.FunctionType
@@ -29,6 +30,8 @@ internal fun unsupportedReason(
     type: FunctionType,
     body: FunctionBody,
 ): String? {
+    // Checked first: the emitter gives every local an alloca, and a few bytes can declare billions.
+    if (exceedsFrame(type, body)) return "more locals than a frame holds"
     (type.parameters + type.results + body.locals.map { it.type }).firstOrNull { !it.isNumber }?.let {
         return "a parameter, result or local of type ${it.text}"
     }

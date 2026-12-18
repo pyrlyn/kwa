@@ -281,7 +281,7 @@ comparison, is in [[aot#Speed|aot.md]].
 | Pages in one memory | 32767 (just under 2 GiB): a Kotlin array holds fewer than 2^31 bytes. A module whose memory starts larger fails to instantiate with `resource limit exceeded`; `memory.grow` past it returns -1. | `MAX_MEMORY_PAGES` |
 | Elements in one table | 10 000 000 | `MAX_TABLE_ELEMENTS` |
 | Nested guest calls in one invocation | 100 000, then `call stack exhausted` | `MAX_CALL_DEPTH` |
-| Value stack of one invocation | 4 Mi slots (32 MiB), then `call stack exhausted` | `MAX_STACK_SLOTS` |
+| Value stack of one invocation | 4 Mi slots (32 MiB), then `call stack exhausted`. A function whose parameters and declared locals alone exceed it traps the same way when it is first called, before its locals are expanded | `MAX_STACK_SLOTS` |
 | Host functions re-entering the engine | 100 nested invocations | `MAX_NESTED_INVOCATIONS` |
 | Constants of one function kept in registers | 64 distinct values; further ones are loaded from a pool by a `const` instruction where they are used | `MAX_CONSTANT_REGISTERS` |
 

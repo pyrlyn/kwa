@@ -97,6 +97,9 @@ private val COUNT_DOWN_FUSED =
         parameters = ONE_I32,
     )
 
+/** One group of this many locals takes five bytes of a module; no frame can hold them. */
+private val TOO_MANY_LOCALS = listOf(LocalGroup(UInt.MAX_VALUE, I32))
+
 private fun metered(gas: Long): Store = Store(StoreLimits(gas = gas))
 
 private fun withMemory(
@@ -214,6 +217,15 @@ class LimitsTest {
         val module = withMemory(2u, MemorySize)
         assertTrap(TrapKind.ResourceLimit) { instantiateValid(module, capped(PAGE_SIZE)) }
         assertEquals(listOf(i32(2)), instantiateValid(module, capped(2 * PAGE_SIZE)).invoke(MAIN))
+    }
+
+    @Test
+    fun aFunctionWithMoreLocalsThanAFrameHoldsTrapsWhenCalled() {
+        // Regression: the locals were expanded into a list first, which failed or exhausted the host's memory.
+        val module = mainFunction(locals = TOO_MANY_LOCALS)
+        val instance = instantiateValid(module)
+        val trap = assertTrap(TrapKind.CallStackExhausted) { instance.invoke(MAIN) }
+        assertContains(trap.message.orEmpty(), "the value stack is full")
     }
 
     @Test
