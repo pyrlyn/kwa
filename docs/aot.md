@@ -159,6 +159,13 @@ entry point gives `Load`. The embedded module is decoded and validated again on 
 so a refused artifact never reaches native code; the artifact is still trusted code, as a `.cwasm`
 is for Wasmtime: load only artifacts you built.
 
+### Scratch files
+
+`compileArtifact` hands clang the IR as a file and reads the library back from one. Both, and
+clang's log, live in a directory made with `mkdtemp` under `AotOptions.scratchDirectory`, else
+`TMPDIR`, else `/tmp`: only the calling user can enter it, so another user of a shared `/tmp`
+cannot plant or swap those files. The directory and its files are deleted when the call returns.
+
 ### Loading
 
 `dlopen` needs a file, so the library is written to a scratch file in `TMPDIR` (or `/tmp`), opened
