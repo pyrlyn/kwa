@@ -118,7 +118,12 @@ private class FunctionCompiler(
     private val pool = ArrayList<Long>()
     private val poolIndex = HashMap<Long, Int>()
 
-    private val localCount = type.parameters.size + body.locals.sumOf { it.count.toInt() }
+    private val localCount: Int =
+        run {
+            val total = type.parameters.size.toLong() + body.locals.sumOf { it.count.toLong() }
+            if (total > MAX_STACK_SLOTS) throw Trap(TrapKind.CallStackExhausted, "the value stack is full")
+            total.toInt()
+        }
     private val constantRegisters = LinkedHashMap<Long, Int>()
     private val constantValues: LongArray
 

@@ -3,10 +3,18 @@ package kwa.execution.aot
 import kwa.execution.mainFunction
 import kwa.module.Instruction
 import kwa.module.NumericOp
+import kwa.module.ConstExpression
+import kwa.module.Global
+import kwa.module.GlobalType
+import kwa.module.LocalGroup
 import kwa.module.ValueType
+import kwa.validation.body
+import kwa.validation.testModule
+import kwa.validation.validateModule
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 private const val TRIPLE = "arm64-apple-macosx11.0.0"
@@ -47,5 +55,34 @@ class LlvmEmitterTest {
         assertEquals("more than one result", unsupportedReason(twoResults, twoResults.types[0], twoResults.code[0]))
         val reference = mainFunction(parameters = listOf(ValueType.ExternRef))
         assertEquals("a parameter, result or local of type externref", unsupportedReason(reference, reference.types[0], reference.code[0]))
+    }
+
+    @Test
+    fun referenceTypedGlobalsFallBackToInterpreter() {
+        val module =
+            testModule(
+                globals = listOf(Global(GlobalType(ValueType.FuncRef, mutable = true), ConstExpression(listOf(Instruction.RefNull(ValueType.FuncRef))))),
+                functions = listOf(0u, 0u),
+                types = listOf(kwa.module.FunctionType(emptyList(), emptyList())),
+                code =
+                    listOf(
+                        body(Instruction.GlobalGet(0u), Instruction.Drop),
+                        body(Instruction.GlobalGet(0u), Instruction.GlobalSet(0u)),
+                    ),
+            )
+        validateModule(module)
+        val emitted = emitLlvmModule(module, TRIPLE)
+        assertEquals(emptyList(), emitted.compiled)
+        assertNotNull(emitted.fallbacks[0])
+        assertNotNull(emitted.fallbacks[1])
+    }
+
+    @Test
+    fun excessiveLocalsFallBackToInterpreter() {
+        val module = mainFunction(locals = listOf(LocalGroup(0x8000_0000u, ValueType.I32)))
+        validateModule(module)
+        val emitted = emitLlvmModule(module, TRIPLE)
+        assertEquals(emptyList(), emitted.compiled)
+        assertNotNull(emitted.fallbacks[0])
     }
 }

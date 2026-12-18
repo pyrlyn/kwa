@@ -17,7 +17,7 @@ internal val SANDBOX_ESCAPE = Errno.Permission
 private const val SEPARATOR = '/'
 private const val CURRENT = "."
 private const val PARENT = ".."
-private const val NUL = '\u0000'
+internal const val NUL = '\u0000'
 
 /**
  * A guest path after [resolvePath]: [components] from the root of the file system, and whether the
@@ -51,7 +51,7 @@ internal fun resolvePath(
     if (path.isEmpty()) throw WasiException(Errno.NoEntry, "an empty path")
     if (NUL in path) throw WasiException(Errno.Invalid, "a NUL in a path")
     if (path.first() == SEPARATOR) throw WasiException(SANDBOX_ESCAPE, "an absolute path")
-    val trailingSlash = path.last() == SEPARATOR
+    var trailingSlash = path.last() == SEPARATOR
     val pending = ArrayDeque(path.split(SEPARATOR))
     val current = base.toMutableList()
     var expansions = 0
@@ -89,8 +89,10 @@ internal fun resolvePath(
                 if (++expansions > MAX_SYMLINK_EXPANSIONS) throw WasiException(Errno.Loop, "too many symbolic links")
                 val target = fileSystem.readLink(candidate)
                 if (target.isEmpty()) throw WasiException(Errno.NoEntry, "an empty symbolic link")
+                if (NUL in target) throw WasiException(Errno.Invalid, "a NUL in a symbolic link target")
                 if (target.first() == SEPARATOR) throw WasiException(SANDBOX_ESCAPE, "a link to an absolute path")
                 // A link whose target ends with a slash still names a directory.
+                if (!more && target.last() == SEPARATOR) trailingSlash = true
                 target.split(SEPARATOR).asReversed().forEach { pending.addFirst(it) }
             }
 

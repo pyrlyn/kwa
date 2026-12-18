@@ -238,4 +238,12 @@ class LimitsTest {
         val growOne = instantiateValid(withMemory(1u, I32Const(1), MemoryGrow), store)
         assertEquals(listOf(i32(-1)), growOne.invoke(MAIN))
     }
+
+    @Test
+    fun functionWithExcessiveLocalsTrapsCleanly() {
+        val overflow = mainFunction(locals = listOf(LocalGroup(0x8000_0000u, I32)))
+        assertTrap(TrapKind.CallStackExhausted) { instantiateValid(overflow).invoke(MAIN) }
+        val overStack = mainFunction(locals = listOf(LocalGroup((MAX_STACK_SLOTS + 1).toUInt(), I32)))
+        assertTrap(TrapKind.CallStackExhausted) { instantiateValid(overStack).invoke(MAIN) }
+    }
 }
