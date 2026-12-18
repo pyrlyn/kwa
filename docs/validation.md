@@ -1,8 +1,15 @@
+---
+title: "Validation"
+tags:
+  - kwa
+  - reference
+---
+
 # Validation
 
 Validation is the second stage of the engine pipeline described in the
 [README](../README.md#architecture-overview): decode → validate → instantiate → execute. The
-[decoder](decoder.md) answers "is this a module?"; the validator answers "is it type-correct?". Later
+[[decoder]] answers "is this a module?"; the validator answers "is it type-correct?". Later
 stages will run only validated modules, so they may assume what the validator checked: every index
 points at something, and every instruction finds the operands it expects.
 
@@ -33,7 +40,7 @@ nothing: a module that passes is used as it is.
 | `runtime/src/commonMain/kotlin/kwa/validation/ModuleValidationException.kt` | `ValidationError` and the exception that carries it |
 
 From the command line, `kwa validate <file.wasm>...` decodes and validates files; see
-[usage.md](usage.md#kwa-validate).
+[[usage#`kwa validate`|usage.md]].
 
 ## What is checked
 
@@ -126,7 +133,7 @@ everything else is always rejected, either here or already by the decoder.
   `Modules.kt`, one rule per test, with valid modules next to the invalid ones so that a test cannot
   pass because everything is rejected.
 - The official core tests run through the linked executable with `scripts/spec.py`; see
-  [usage.md](usage.md#official-core-tests). They are the main check that the validator accepts
+  [[usage#Official core tests|usage.md]]. They are the main check that the validator accepts
   exactly the valid modules: 1477 `assert_invalid` modules must be rejected by the validator, and
   1243 valid modules must pass.
 

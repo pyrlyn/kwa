@@ -1,3 +1,10 @@
+---
+title: "Runtime research: wasmtime, Wasmer, wasm3 and WasmEdge against KWA"
+tags:
+  - kwa
+  - research
+---
+
 # Runtime research: wasmtime, Wasmer, wasm3 and WasmEdge against KWA
 
 Task [T22](../plan/T22/task.md). This page compares four production WebAssembly runtimes on two
@@ -5,23 +12,23 @@ axes, server performance and embedded or mobile footprint, picks one runtime per
 measures KWA against both picks. It ends with what KWA needs and which designs to borrow.
 
 Status of the data: published numbers were read on 2026-12-01 (the sources and their dates are in
-[Sources](#sources)). Local numbers were measured on 2026-12-01 on the creator's Mac. **The KWA
+[[#Sources|Sources]]). Local numbers were measured on 2026-12-01 on the creator's Mac. **The KWA
 numbers come from the interpreter of [pull request #5](https://github.com/pyrlyn/kwa/pull/5)
 (T01.3, commit `8aadbef`), which is not merged yet**; `main` at the time of writing cannot execute
 modules.
 
 ## Contents
 
-- [The candidates](#the-candidates)
-- [Axis 1: server performance](#axis-1-server-performance)
-- [Axis 2: embedded and mobile](#axis-2-embedded-and-mobile)
-- [Local measurements](#local-measurements)
-- [Recommendation](#recommendation)
-- [KWA against the two picks](#kwa-against-the-two-picks)
-- [What KWA needs](#what-kwa-needs)
-- [What to borrow](#what-to-borrow)
-- [How Wasmtime is typically used](#how-wasmtime-is-typically-used)
-- [Sources](#sources)
+- [[#The candidates|The candidates]]
+- [[#Axis 1: server performance|Axis 1: server performance]]
+- [[#Axis 2: embedded and mobile|Axis 2: embedded and mobile]]
+- [[#Local measurements|Local measurements]]
+- [[#Recommendation|Recommendation]]
+- [[#KWA against the two picks|KWA against the two picks]]
+- [[#What KWA needs|What KWA needs]]
+- [[#What to borrow|What to borrow]]
+- [[#How Wasmtime is typically used|How Wasmtime is typically used]]
+- [[#Sources|Sources]]
 
 ## The candidates
 
@@ -54,7 +61,7 @@ a fresh instance per request is instantiation plus execution), and how many inst
 | Wasmtime Pulley docs (current) | — | Pulley, Wasmtime's interpreter, is expected to be about 10× slower than Cranelift. |
 
 The fib, BLAKE3 and JSON workloads asked for are not published as one comparable set for all four
-runtimes, so they were measured locally (see [Local measurements](#local-measurements)); only
+runtimes, so they were measured locally (see [[#Local measurements|Local measurements]]); only
 Wasmtime was installed.
 
 Reading: with an optimizing compiler, Wasmer LLVM, WasmEdge AOT and Wasmtime Cranelift land within
@@ -212,7 +219,7 @@ cold start and memory are already in Wasmtime's range. For the two target uses, 
 In order of impact on the two axes; the task ids are the README's.
 
 1. **A faster interpreter** (new task, before T17). Goal: Pulley's speed, which is 4.6–6× from where
-   KWA is. See the first three ideas under [What to borrow](#what-to-borrow).
+   KWA is. See the first three ideas under [[#What to borrow|What to borrow]].
 2. **WASI 0.1 (T05)**, then 0.2 and `wasi:http` (T20): without them neither a server nor a phone app
    can use KWA for anything but pure functions.
 3. **Fuel and limits (T16)**: a server cannot run untrusted guests without interruption.

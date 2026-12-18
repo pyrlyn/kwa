@@ -1,10 +1,17 @@
+---
+title: "Ahead-of-time compilation"
+tags:
+  - kwa
+  - reference
+---
+
 # Ahead-of-time compilation
 
 KWA can compile a module ahead of time to native code and save the result as an artifact, a
 `.cwasm` file. A later process loads the artifact and runs the compiled functions natively,
 without interpreting them, as `wasmtime compile` and `wasmtime run --allow-precompiled` do.
-Functions the compiler does not support stay in the [interpreter](execution.md). The design is
-recorded in [decision 0007](decisions/0007-aot-compilation.md).
+Functions the compiler does not support stay in the [[execution|interpreter]]. The design is
+recorded in [[0007-aot-compilation|decision 0007]].
 
 ## Quick start
 
@@ -152,6 +159,13 @@ entry point gives `Load`. The embedded module is decoded and validated again on 
 so a refused artifact never reaches native code; the artifact is still trusted code, as a `.cwasm`
 is for Wasmtime: load only artifacts you built.
 
+### Scratch files
+
+`compileArtifact` hands clang the IR as a file and reads the library back from one. Both, and
+clang's log, live in a directory made with `mkdtemp` under `AotOptions.scratchDirectory`, else
+`TMPDIR`, else `/tmp`: only the calling user can enter it, so another user of a shared `/tmp`
+cannot plant or swap those files. The directory and its files are deleted when the call returns.
+
 ### Loading
 
 `dlopen` needs a file, so the library is written to a scratch file in `TMPDIR` (or `/tmp`), opened
@@ -178,7 +192,7 @@ nothing (the system caches the check by content) and cost about 6 ms of hashing,
 - On: compile with `kwa compile` (or `compileArtifact`), then run with
   `kwa run --allow-precompiled <file.cwasm>` (or pass `precompiled` to `instantiate`).
   `--max-memory` applies to native code as well, and so do WASI commands and the WASI options
-  ([wasi.md](wasi.md)): the WASI imports are host functions that native code reaches through its
+  ([[wasi]]): the WASI imports are host functions that native code reaches through its
   call callback, and `proc_exit` crosses native frames like a trap.
 - Off: run the `.wasm` file as before. Nothing changes for code that does not pass `precompiled`;
   the interpreter is the default and always present.
@@ -199,6 +213,7 @@ A function stays in the interpreter, with the reason `kwa compile` prints, when 
 | Reason | Example |
 | --- | --- |
 | `a parameter, result or local of type funcref/externref` | functions that pass references |
+| `more locals than a frame holds` | parameters plus declared locals above `MAX_STACK_SLOTS`; calling it traps with `call stack exhausted` |
 | `more than one result` | `(result i32 i64)`; multi-value *blocks* are compiled |
 | `reference instructions` | `ref.null`, `ref.is_null`, `ref.func` |
 | `table instructions` | `table.get`, `table.set`, `table.size`, `table.grow`, `table.fill`, `table.copy`, `table.init`, `elem.drop` |

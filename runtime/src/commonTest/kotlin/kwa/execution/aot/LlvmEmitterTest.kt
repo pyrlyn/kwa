@@ -2,6 +2,7 @@ package kwa.execution.aot
 
 import kwa.execution.mainFunction
 import kwa.module.Instruction
+import kwa.module.LocalGroup
 import kwa.module.NumericOp
 import kwa.module.ValueType
 import kotlin.test.Test
@@ -47,5 +48,12 @@ class LlvmEmitterTest {
         assertEquals("more than one result", unsupportedReason(twoResults, twoResults.types[0], twoResults.code[0]))
         val reference = mainFunction(parameters = listOf(ValueType.ExternRef))
         assertEquals("a parameter, result or local of type externref", unsupportedReason(reference, reference.types[0], reference.code[0]))
+    }
+
+    @Test
+    fun aFunctionWithMoreLocalsThanAFrameHoldsIsLeftToTheInterpreter() {
+        // Regression: the emitter expanded the locals, one alloca each, before anything bounded them.
+        val module = mainFunction(locals = listOf(LocalGroup(UInt.MAX_VALUE, ValueType.I64)))
+        assertEquals(mapOf(0 to "more locals than a frame holds"), emitLlvmModule(module, TRIPLE).fallbacks)
     }
 }

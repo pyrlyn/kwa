@@ -1,3 +1,10 @@
+---
+title: "0007. Ahead-of-time compilation through LLVM IR and a loadable library"
+tags:
+  - kwa
+  - adr
+---
+
 # 0007. Ahead-of-time compilation through LLVM IR and a loadable library
 
 ## Context
@@ -75,7 +82,7 @@ supported. Either `setjmp`/`longjmp` (not exposed by Kotlin/Native, unsafe acros
 ## Consequences
 
 - Native code for the MVP numeric subset with LLVM's optimizer: on the benchmarks of
-  [docs/aot.md](../aot.md#speed) it runs at the speed of Wasmtime's Cranelift code, or faster where
+  [[aot#Speed|docs/aot.md]] it runs at the speed of Wasmtime's Cranelift code, or faster where
   LLVM optimizes more.
 - `kwa compile` needs clang. Running an artifact does not.
 - An artifact is tied to one engine version and one target. Any change to the ABI or the layout

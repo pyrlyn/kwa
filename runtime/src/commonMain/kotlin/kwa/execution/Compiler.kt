@@ -33,13 +33,28 @@ internal class CompiledFunction(
     val frameSize: Int,
 )
 
-/** Compiles one validated function body. */
+/** How many locals [body] declares: the sum of its groups, which a few bytes can put in the billions. */
+internal fun declaredLocals(body: FunctionBody): Long = body.locals.sumOf { it.count.toLong() }
+
+/** Whether a frame of a function of [type] with [body] can never fit the value stack. */
+internal fun exceedsFrame(
+    type: FunctionType,
+    body: FunctionBody,
+): Boolean = type.parameters.size + declaredLocals(body) > MAX_STACK_SLOTS
+
+/**
+ * Compiles one validated function body. A function whose parameters and locals alone do not fit
+ * the value stack traps with [TrapKind.CallStackExhausted] here, before its locals are expanded.
+ */
 internal fun compileFunction(
     module: Module,
     type: FunctionType,
     body: FunctionBody,
     metered: Boolean = false,
-): CompiledFunction = FunctionCompiler(module, type, body, metered).compile()
+): CompiledFunction {
+    if (exceedsFrame(type, body)) throw Trap(TrapKind.CallStackExhausted, "the value stack is full")
+    return FunctionCompiler(module, type, body, metered).compile()
+}
 
 /** Shift amounts use only their low 5 bits for i32. */
 private const val I32_SHIFT_MASK = 31
