@@ -23,6 +23,9 @@ import kwa.module.ValueType
 // - A trap stores its code in the context and returns; every caller checks the context after a
 //   call and returns as well, so no unwinding is needed.
 
+/** The most locals (parameters plus declared locals) one AOT-compiled function may have. */
+private const val MAX_AOT_LOCALS = 65_536L
+
 /** Why a function is left to the interpreter, or null if the emitter can compile it. */
 internal fun unsupportedReason(
     module: Module,
@@ -33,6 +36,8 @@ internal fun unsupportedReason(
         return "a parameter, result or local of type ${it.text}"
     }
     if (type.results.size > 1) return "more than one result"
+    val totalLocals = type.parameters.size.toLong() + body.locals.sumOf { it.count.toLong() }
+    if (totalLocals > MAX_AOT_LOCALS) return "too many locals ($totalLocals)"
     for (instruction in body.instructions) {
         instructionReason(module, instruction)?.let { return it }
     }
@@ -49,6 +54,8 @@ private fun instructionReason(
         is Instruction.If -> blockReason(module, instruction.type)
         is Instruction.Call -> typeReason(module.functionType(instruction.function)!!)
         is Instruction.CallIndirect -> typeReason(module.types[instruction.type.toInt()])
+        is Instruction.GlobalGet -> globalReason(module, instruction.global)
+        is Instruction.GlobalSet -> globalReason(module, instruction.global)
         is Instruction.SelectTyped -> instruction.types.firstOrNull { !it.isNumber }?.let { "select of type ${it.text}" }
         is Instruction.RefNull, Instruction.RefIsNull, is Instruction.RefFunc -> "reference instructions"
         is Instruction.TableGet, is Instruction.TableSet, is Instruction.TableInit, is Instruction.ElemDrop,
@@ -70,6 +77,14 @@ private fun blockReason(
 
 private fun typeReason(type: FunctionType): String? =
     (type.parameters + type.results).firstOrNull { !it.isNumber }?.let { "a call or block with a value of type ${it.text}" }
+
+private fun globalReason(
+    module: Module,
+    index: UInt,
+): String? {
+    val type = module.globalType(index)!!.valueType
+    return if (type.isNumber) null else "a global of type ${type.text}"
+}
 
 private val ValueType.isNumber: Boolean
     get() = this == ValueType.I32 || this == ValueType.I64 || this == ValueType.F32 || this == ValueType.F64

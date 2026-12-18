@@ -254,4 +254,32 @@ class WasiCallsTest {
         assertEquals(listOf<Value>(Value.I32(Errno.Fault.code)), result)
         assertTrue(Errno.Fault.code == 21)
     }
+
+    @Test
+    fun pollTreatsUnsignedTimeoutAboveSignedMaxAsFuture() {
+        val harness = Harness()
+        val start = harness.clock.nanoseconds
+        val events = BUFFER + 2 * SUBSCRIPTION_SIZE
+        harness.subscribe(0, 1, EventType.Clock, ClockId.Monotonic.ordinal, timeout = -1L, absolute = false)
+        harness.subscribe(1, 2, EventType.Clock, ClockId.Monotonic.ordinal, timeout = CLOCK_TIMEOUT, absolute = false)
+        harness.ok("poll_oneoff", BUFFER, events, 2, RESULT)
+        assertEquals(1, harness.i32(RESULT))
+        assertEquals(2L, harness.i64(events))
+        assertEquals(start + CLOCK_TIMEOUT, harness.clock.nanoseconds)
+
+        val secondStart = harness.clock.nanoseconds
+        harness.subscribe(0, 10, EventType.Clock, ClockId.Realtime.ordinal, timeout = -1L, absolute = true)
+        harness.subscribe(
+            1,
+            20,
+            EventType.Clock,
+            ClockId.Realtime.ordinal,
+            timeout = secondStart + CLOCK_TIMEOUT,
+            absolute = true,
+        )
+        harness.ok("poll_oneoff", BUFFER, events, 2, RESULT)
+        assertEquals(1, harness.i32(RESULT))
+        assertEquals(20L, harness.i64(events))
+        assertEquals(secondStart + CLOCK_TIMEOUT, harness.clock.nanoseconds)
+    }
 }

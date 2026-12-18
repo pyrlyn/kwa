@@ -20,6 +20,7 @@ import kwa.validation.validateModule
 import kotlin.experimental.ExperimentalNativeApi
 import platform.posix.RTLD_LOCAL
 import platform.posix.RTLD_NOW
+import platform.posix.dlclose
 import platform.posix.dlerror
 import platform.posix.dlopen
 import platform.posix.dlsym
@@ -120,13 +121,20 @@ public actual fun loadArtifact(
         }
     }
     val handle = openLibrary(parts.library, options)
+    val entries =
+        try {
+            fun symbol(name: String): COpaquePointer =
+                dlsym(handle, name) ?: throw AotException(AotError.Load, "the library has no symbol $name")
 
-    fun symbol(name: String): COpaquePointer =
-        dlsym(handle, name) ?: throw AotException(AotError.Load, "the library has no symbol $name")
-
-    val abi = symbol(ABI_SYMBOL).reinterpret<IntVar>()[0]
-    if (abi != AOT_ABI_VERSION) throw AotException(AotError.FormatVersionMismatch, "the library is built for ABI $abi")
-    val entries = parts.compiled.associateWith { symbol(entrySymbol(it)).reinterpret<CFunction<(CPointer<LongVar>?, CPointer<LongVar>?, CPointer<LongVar>?) -> Unit>>() }
+            val abi = symbol(ABI_SYMBOL).reinterpret<IntVar>()[0]
+            if (abi != AOT_ABI_VERSION) throw AotException(AotError.FormatVersionMismatch, "the library is built for ABI $abi")
+            parts.compiled.associateWith {
+                symbol(entrySymbol(it)).reinterpret<CFunction<(CPointer<LongVar>?, CPointer<LongVar>?, CPointer<LongVar>?) -> Unit>>()
+            }
+        } catch (failure: Throwable) {
+            dlclose(handle)
+            throw failure
+        }
     return NativeModuleCode(module, parts.compiled, entries, options.stackBudgetBytes)
 }
 
