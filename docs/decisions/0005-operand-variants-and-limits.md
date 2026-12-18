@@ -1,3 +1,10 @@
+---
+title: "0005. Constant operand forms, gas and a memory cap"
+tags:
+  - kwa
+  - adr
+---
+
 # 0005. Constant operand forms, gas and a memory cap
 
 ## Context
@@ -59,7 +66,7 @@ cap in pages only. wasm3 lets a memory be smaller than a page, for devices with 
   with gas metering on (a temporary build with `Long.MAX_VALUE` gas in `kwa script`), which is how
   a stale write after a code-array growth in the metered compiler was found and fixed.
 - **The immediate forms are not faster.** On an M3 Max they are 0–6 % slower than decision 0004's
-  code (numbers in [execution.md](../execution.md#constant-operand-forms-and-gas-t24)). A constant
+  code (numbers in [[execution#Constant operand forms and gas (T24)|execution.md]]). A constant
   was already a register, read from the frame like any operand, so an immediate read from the code
   saves nothing. Each case added to the interpreter's one `when` changed the code layout of the
   whole loop: nine placements of the new cases moved the counting loop, which executes none of

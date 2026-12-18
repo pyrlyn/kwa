@@ -1,17 +1,24 @@
+---
+title: "Execution"
+tags:
+  - kwa
+  - reference
+---
+
 # Execution
 
 KWA executes a validated module with an interpreter written in Kotlin, or, for an artifact
 compiled ahead of time, with native code that falls back to the interpreter function by function
-([aot.md](aot.md)). This page covers the embedding API, how the interpreter works, how to run and
+([[aot]]). This page covers the embedding API, how the interpreter works, how to run and
 test it, its speed and its limits. The
-design is recorded in [decision 0003](decisions/0003-interpreter.md) (the engine),
-[decision 0004](decisions/0004-register-bytecode.md) (its register code) and
-[decision 0005](decisions/0005-operand-variants-and-limits.md) (constant operand forms, gas and the
+design is recorded in [[0003-interpreter|decision 0003]] (the engine),
+[[0004-register-bytecode|decision 0004]] (its register code) and
+[[0005-operand-variants-and-limits|decision 0005]] (constant operand forms, gas and the
 memory cap).
 
 ## What runs
 
-The whole WebAssembly 2.0 instruction set except SIMD — the set the [validator](validation.md)
+The whole WebAssembly 2.0 instruction set except SIMD — the set the [[validation|validator]]
 accepts:
 
 - control flow: `unreachable`, `nop`, `block`, `loop`, `if`/`else`, `br`, `br_if`, `br_table`,
@@ -44,10 +51,10 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | Type | Role |
 | --- | --- |
 | `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Not thread-safe. |
-| `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [Limits for guests](#limits-for-guests). `Store()` has no limits. |
+| `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
 | `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
-| `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [aot.md](aot.md). |
+| `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [[aot]]. |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
 | `ModuleInstance` | `exports`, `export(name)`, `invoke(name, arguments)`. |
 | `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance` | The externs; `Store.hostFunction`, `table`, `memory` and `global` create host-side ones. |
@@ -69,7 +76,7 @@ usable, with whatever the guest wrote before it.
    is a register (a slot of the frame), a constant, or a code position. Wasm's operand stack
    disappears: its height at every instruction is known from validation, so the value at height `h`
    gets a register of its own, and the compiler resolves every stack access to a register. The
-   design is recorded in [decision 0004](decisions/0004-register-bytecode.md).
+   design is recorded in [[0004-register-bytecode|decision 0004]].
 2. **Frames.** A frame's registers are, in order: the parameters, the other locals, the function's
    constants (up to 64 distinct ones, copied in on entry), and one register per operand stack
    height. Every value is a 64-bit `Long`: `i32` and `f32` as their 32 bits sign-extended, `i64` and
@@ -133,7 +140,7 @@ Linear memory is one `ByteArray`; every access computes the effective address as
 ## Turning it on and off
 
 Execution is part of the runtime library and always available; there is no flag. From the command
-line it is reached through `kwa run` (see [usage](usage.md#kwa-run)) and `kwa script`, the test
+line it is reached through `kwa run` (see [[usage#`kwa run`|usage]]) and `kwa script`, the test
 runner's entry point. Programs that do not call `instantiate` pay nothing for it.
 
 The register code replaced the stack code of T01.3 behind the same API; there is no switch back.
@@ -142,12 +149,12 @@ A function is compiled on its first call, and only then.
 Native code is opt-in per instance: `instantiate(..., precompiled = code)` with an artifact from
 `kwa compile` (`kwa run --allow-precompiled`). Without it nothing changes. A function with native
 code is called directly by the interpreter, and native code calls interpreted functions back, so
-one instance can mix both; see [aot.md](aot.md#turning-it-on-and-off).
+one instance can mix both; see [[aot#Turning it on and off|aot.md]].
 
 ## Limits for guests
 
 A `Store` takes `StoreLimits` (decision 0005); the CLI has `kwa run --gas` and `--max-memory`
-([usage](usage.md#kwa-run)).
+([[usage#`kwa run`|usage]]).
 
 ```kotlin
 val store = Store(StoreLimits(maxMemoryBytes = 16L * PAGE_SIZE, gas = 1_000_000))
@@ -190,10 +197,10 @@ try {
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
   stack exhaustion, a missing import and a bad argument; and on `testdata/bench.wasm`, the
-  [speed](#speed) fixture, with small inputs.
+  [[#Speed|speed]] fixture, with small inputs.
 - `scripts/spec.py` runs every executing command of the official core tests (`assert_return`,
   `assert_trap`, `assert_exhaustion`, `assert_unlinkable`, `assert_uninstantiable`, `action`,
-  `register`) and prints pass and fail counts per script; see [usage](usage.md#official-core-tests).
+  `register`) and prints pass and fail counts per script; see [[usage#Official core tests|usage]].
 
 ```sh
 ./gradlew check
@@ -265,7 +272,7 @@ on every run.
 
 Ahead-of-time compiled code runs these workloads 6–150× faster than the register code: `fib(30)`
 in 7 ms, `fib(40)` in 367 ms, BLAKE3 in 9 ms, JSON in 37 ms. The table, with Wasmtime's AOT for
-comparison, is in [aot.md](aot.md#speed).
+comparison, is in [[aot#Speed|aot.md]].
 
 ## Limits
 
@@ -286,8 +293,8 @@ Other limits:
 - One thread. A `Store` must not be used from two threads at once.
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).
-- Speed: see [Speed](#speed). Dispatch is still one `when` over the opcode (Kotlin/Native has no
+- Speed: see [[#Speed|Speed]]. Dispatch is still one `when` over the opcode (Kotlin/Native has no
   guaranteed tail calls or computed goto). Ahead-of-time compilation to native code is in
-  [aot.md](aot.md) (T17); a JIT is task T18.
-- `kwa run` provides only the WASI preview 1 imports ([wasi.md](wasi.md)); an exported function
+  [[aot]] (T17); a JIT is task T18.
+- `kwa run` provides only the WASI preview 1 imports ([[wasi]]); an exported function
   takes only numeric arguments, and floats are printed in Kotlin's notation.

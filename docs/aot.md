@@ -1,10 +1,17 @@
+---
+title: "Ahead-of-time compilation"
+tags:
+  - kwa
+  - reference
+---
+
 # Ahead-of-time compilation
 
 KWA can compile a module ahead of time to native code and save the result as an artifact, a
 `.cwasm` file. A later process loads the artifact and runs the compiled functions natively,
 without interpreting them, as `wasmtime compile` and `wasmtime run --allow-precompiled` do.
-Functions the compiler does not support stay in the [interpreter](execution.md). The design is
-recorded in [decision 0007](decisions/0007-aot-compilation.md).
+Functions the compiler does not support stay in the [[execution|interpreter]]. The design is
+recorded in [[0007-aot-compilation|decision 0007]].
 
 ## Quick start
 
@@ -178,7 +185,7 @@ nothing (the system caches the check by content) and cost about 6 ms of hashing,
 - On: compile with `kwa compile` (or `compileArtifact`), then run with
   `kwa run --allow-precompiled <file.cwasm>` (or pass `precompiled` to `instantiate`).
   `--max-memory` applies to native code as well, and so do WASI commands and the WASI options
-  ([wasi.md](wasi.md)): the WASI imports are host functions that native code reaches through its
+  ([[wasi]]): the WASI imports are host functions that native code reaches through its
   call callback, and `proc_exit` crosses native frames like a trap.
 - Off: run the `.wasm` file as before. Nothing changes for code that does not pass `precompiled`;
   the interpreter is the default and always present.

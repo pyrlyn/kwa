@@ -1,8 +1,15 @@
+---
+title: "0002. Instruction model, validation and the official tests"
+tags:
+  - kwa
+  - adr
+---
+
 # 0002. Instruction model, validation and the official tests
 
 ## Context
 
-After [0001](0001-project-layout-and-decoder-scope.md) the decoder kept function bodies as bytes and
+After [[0001-project-layout-and-decoder-scope|0001]] the decoder kept function bodies as bytes and
 nothing was validated. Task T01.2 adds instruction decoding and validation. Four things had to be
 settled: how instructions are represented, where the line between "malformed" and "invalid" runs, how
 the validator treats its input, and how the result is checked against the specification.

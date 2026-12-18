@@ -1,6 +1,13 @@
+---
+title: "0004. Register bytecode with fused instructions"
+tags:
+  - kwa
+  - adr
+---
+
 # 0004. Register bytecode with fused instructions
 
-Decision [0005](0005-operand-variants-and-limits.md) adds constant operand forms, gas and a memory
+Decision [[0005-operand-variants-and-limits|0005]] adds constant operand forms, gas and a memory
 cap to this instruction set; the rest stands.
 
 ## Context
@@ -61,7 +68,7 @@ Option 2.
 
 - On an M3 Max the counting loop is 7.6× faster (12 Wasm instructions become 4 register
   instructions), `fib` 2.3–2.4×, BLAKE3 and JSON 3.1×; KWA is 1.3–1.9× behind Pulley instead of
-  4.1–5.2×. Numbers in [execution.md](../execution.md#speed).
+  4.1–5.2×. Numbers in [[execution#Speed|execution.md]].
 - The official core tests pass unchanged (25 241 executing commands, 0 failures).
 - The compiler is larger: one pass with a compile-time stack model, about 1 200 lines with the
   opcode table, against 400. The code has no `local.get`, constant, `block`, `loop` or `end`
