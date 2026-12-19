@@ -14,9 +14,10 @@ native code. How execution works is in [[execution]], ahead-of-time compilation 
 
 ## Requirements
 
-- macOS on Apple Silicon or Linux on x86_64. Other hosts are not built. CI also has a Windows
-  job; it only installs the pinned tools and syntax-checks the Python runners, because this
-  repository has no `mingwX64` target and the runtime, AOT loader and shell tests are POSIX.
+- The CLI and its host features build on Apple Silicon macOS and x86_64 Linux. The
+  `:runtime` library also has a Windows x64 (MinGW) target for embedding the interpreter and
+  the common WASI facilities, including the in-memory filesystem. The Windows CI job still
+  only checks the pinned tools and Python syntax; it does not run the Windows runtime tests.
 - [mise](https://mise.jdx.dev/), then `mise install` in the repository root, for the JDK
   (Temurin 21), Python 3, `wasm-tools` and wasmtime. Versions are in [`mise.toml`](../mise.toml).
 - On macOS, the Xcode command line tools (the Kotlin/Native linker needs them).
@@ -41,6 +42,15 @@ mise run build-linux   # Linux
 
 The same Gradle tasks can still be run directly (`./gradlew :cli:linkReleaseExecutableMacosArm64`
 or `linkReleaseExecutableLinuxX64`).
+
+For a Windows x64 embedder, build the runtime library with
+`gradlew.bat :runtime:compileKotlinMingwX64`. On Windows, `gradlew.bat :runtime:mingwX64Test`
+runs the common runtime tests and the Windows AOT error test. On another supported host,
+`./gradlew :runtime:linkDebugTestMingwX64` cross-links the Windows test executable but does not
+run it. This target does not include the CLI, native AOT, or the WASI host filesystem, system
+clock, system random source, or standard streams. Use explicit common WASI implementations
+when embedding; the remaining host support is tracked in [issue #16](https://github.com/pyrlyn/kwa/issues/16).
+
 
 The executable is written to `cli/build/bin/<target>/releaseExecutable/kwa.kexe`, where `<target>`
 is `macosArm64` or `linuxX64`. `.kexe` is the suffix Kotlin/Native gives every executable; the file
@@ -378,5 +388,5 @@ build options.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [[decoder]] are decoded. A module that uses anything
   else, SIMD included, is reported as malformed.
-- Windows is not built. The Windows CI job does not compile KWA; it only installs the mise
-  toolchain and syntax-checks the Python test runners.
+- Windows only targets the embeddable runtime. The Windows CI job does not compile or execute it;
+  it only installs the mise toolchain and syntax-checks the Python test runners.

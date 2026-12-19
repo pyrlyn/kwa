@@ -1,8 +1,7 @@
 # KWA: build, unit tests, the CLI smoke test, the official core tests and the WASI tests.
 # Linux x86_64 runs first and is the gate. When it is green, macOS arm64 (the full suite) and
-# Windows x86_64 run in parallel. Windows has no Kotlin/Native target in this repository, so
-# that job only checks that mise can install the pinned tools and that the Python runners
-# compile; it does not build or run kwa.
+# Windows x86_64 run in parallel. The Windows job checks the pinned tools and the Python
+# runners only; it does not build or run the mingwX64 runtime tests.
 name: ci
 on:
   pull_request:

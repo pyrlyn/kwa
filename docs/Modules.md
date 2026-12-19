@@ -67,19 +67,19 @@ Depends on `kwa.module`. Documented in [[execution]].
 
 [runtime/src/commonMain/kotlin/kwa/execution/aot/](../runtime/src/commonMain/kotlin/kwa/execution/aot)
 and
-[runtime/src/nativeMain/kotlin/kwa/execution/aot/](../runtime/src/nativeMain/kotlin/kwa/execution/aot)
+[runtime/src/posixMain/kotlin/kwa/execution/aot/](../runtime/src/posixMain/kotlin/kwa/execution/aot)
 
 Ahead-of-time compilation. Entry points in `Aot.kt`: `compileArtifact(wasm, options)`,
 `loadArtifact(artifact, options)`, `hostTargetTriple()` and `readArtifactHeader(artifact)`, with
 `AotOptions`, `CompiledArtifact`, `ArtifactHeader` and `AotException`. The first three are
-`expect` functions implemented in `nativeMain`. The file-by-file table is in
+`expect` functions backed by POSIX in `posixMain`. Windows reports that AOT is unsupported. The file-by-file table is in
 [[aot#How it works|aot.md]]. Depends on `kwa.module`, `kwa.binary`, `kwa.validation`,
 `kwa.execution` and, at compile time only, an external clang.
 
 ### kwa.wasi
 
 [runtime/src/commonMain/kotlin/kwa/wasi/](../runtime/src/commonMain/kotlin/kwa/wasi),
-[runtime/src/nativeMain/kotlin/kwa/wasi/](../runtime/src/nativeMain/kotlin/kwa/wasi) and the
+[runtime/src/posixMain/kotlin/kwa/wasi/](../runtime/src/posixMain/kotlin/kwa/wasi) and the
 per-platform `HostStat.kt` in `macosMain` and `linuxMain`
 
 WASI preview 1. Entry points: `Wasi(WasiConfig(...))`, then `imports(store, fallback)`, `start`,
@@ -89,7 +89,7 @@ WASI preview 1. Entry points: `Wasi(WasiConfig(...))`, then `imports(store, fall
 | Where | Implementations |
 | --- | --- |
 | `commonMain` | `ManualClock`, `SeededRandom`, `CapturedOutput`, `MemoryFileSystem` |
-| `nativeMain` | `HostClock`, `HostRandom`, `HostStdin`, `HostOutput`, `HostFileSystem` |
+| `posixMain` | `HostClock`, `HostRandom`, `HostStdin`, `HostOutput`, `HostFileSystem` |
 
 `WasiCalls.kt` holds the calls, `GuestMemory.kt` the bounds-checked access to guest memory,
 `Paths.kt` the path resolution of the sandbox, `Descriptors.kt` the descriptor kinds and `Abi.kt`
@@ -114,7 +114,8 @@ The commands, options and exit statuses are documented in [[usage#Commands|usage
 
 ## Tests and scripts
 
-- Unit tests sit next to each package in `commonTest` and `nativeTest`
+- Unit tests sit next to each package in `commonTest`, the runtime's `posixTest` and
+  `mingwX64Test`, or the CLI's `nativeTest`
   ([runtime/src/](../runtime/src), [cli/src/](../cli/src)).
 - [scripts/](../scripts): `smoke.sh` (end-to-end check of a built executable), `spec.py` (the
   official core tests), `wasi.py` (the official WASI tests) and `wasi-guests.sh` (guest fixtures

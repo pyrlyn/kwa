@@ -76,7 +76,8 @@ println(stdout.text())
 - Everything the guest sees goes through interfaces: `WasiClock`, `WasiRandom`, `WasiInput`,
   `WasiOutput` and `WasiFileSystem`. The common code has the in-memory versions (`ManualClock`,
   `SeededRandom`, `CapturedOutput`, `MemoryFileSystem`); the native code has the host ones
-  (`HostClock`, `HostRandom`, `HostStdin`, `HostOutput.STANDARD_OUTPUT`, `HostFileSystem`).
+  (`HostClock`, `HostRandom`, `HostStdin`, `HostOutput.STANDARD_OUTPUT`, `HostFileSystem`). These live in the POSIX source set; the Windows runtime exposes the common
+  WASI interfaces and in-memory implementations only.
 - `MemoryFileSystem` also has `createDirectories`, `writeFile`, `readFile`, `symlink`, `listNames`
   and `copyFrom(other)` for setting up and checking a guest's files.
 
@@ -135,7 +136,7 @@ sleep the thread until the earliest deadline when nothing else is ready.
   `runtime/src/commonTest/kotlin/kwa/wasi/` (`WasiCallsTest` for every non-file call,
   `WasiFilesTest` for descriptors and paths, `SandboxTest` for escapes and links,
   `MemoryFileSystemTest`, and `WasiCommandTest`, which runs a hand-assembled module).
-  `runtime/src/nativeTest/kotlin/kwa/wasi/HostFileSystemTest.kt` runs the same kind of checks on a
+  `runtime/src/posixTest/kotlin/kwa/wasi/HostFileSystemTest.kt` runs the same kind of checks on a
   real scratch directory under `build/`. `cli/src/commonTest/kotlin/kwa/cli/WasiRunTest.kt` covers
   the `kwa run` options. All run with `./gradlew check`.
 - `scripts/smoke.sh` runs `testdata/wasi/hello.wasm` and `testdata/wasi/copy.wasm` (built from the
