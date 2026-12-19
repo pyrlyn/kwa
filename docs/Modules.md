@@ -90,6 +90,7 @@ WASI preview 1. Entry points: `Wasi(WasiConfig(...))`, then `imports(store, fall
 | --- | --- |
 | `commonMain` | `ManualClock`, `SeededRandom`, `CapturedOutput`, `MemoryFileSystem` |
 | `posixMain` | `HostClock`, `HostRandom`, `HostStdin`, `HostOutput`, `HostFileSystem` |
+| `mingwX64Main` | Windows SDK-backed `HostClock` and `HostRandom`; the host filesystem and streams are not yet available |
 
 `WasiCalls.kt` holds the calls, `GuestMemory.kt` the bounds-checked access to guest memory,
 `Paths.kt` the path resolution of the sandbox, `Descriptors.kt` the descriptor kinds and `Abi.kt`

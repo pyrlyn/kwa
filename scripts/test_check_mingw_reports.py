@@ -12,6 +12,7 @@ WINDOWS_SUITES = (
     "mingwX64Test.kwa.execution.InterpreterTest",
     "mingwX64Test.kwa.wasi.WasiCommandTest",
     "mingwX64Test.kwa.execution.aot.WindowsAotTest",
+    "mingwX64Test.kwa.wasi.WindowsHostSystemTest",
 )
 
 
@@ -37,7 +38,7 @@ class MingwReportsTest(unittest.TestCase):
                 self.write_suite(directory, suite)
             result = self.run_gate(directory)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("3 tests", result.stdout)
+            self.assertIn("4 tests", result.stdout)
 
     def test_no_or_empty_reports_fail(self):
         with tempfile.TemporaryDirectory() as temp:

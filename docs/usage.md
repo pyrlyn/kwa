@@ -45,11 +45,11 @@ or `linkReleaseExecutableLinuxX64`).
 
 For a Windows x64 embedder, build the runtime library with
 `gradlew.bat :runtime:compileKotlinMingwX64`. On Windows, `gradlew.bat :runtime:mingwX64Test`
-runs the common runtime tests and the Windows AOT error test. On another supported host,
+runs the common runtime tests and the Windows AOT and WASI host tests. On another supported host,
 `./gradlew :runtime:linkDebugTestMingwX64` cross-links the Windows test executable but does not
-run it. This target does not include the CLI, native AOT, or the WASI host filesystem, system
-clock, system random source, or standard streams. Use explicit common WASI implementations
-when embedding; the remaining host support is tracked in [issue #16](https://github.com/pyrlyn/kwa/issues/16).
+run it. Windows 10 or later exposes `kwa.wasi.HostClock` and `HostRandom` to embedders.
+The CLI, native AOT, WASI host filesystem and standard streams are not supported on Windows.
+The remaining host support is tracked in [issue #16](https://github.com/pyrlyn/kwa/issues/16).
 
 
 The executable is written to `cli/build/bin/<target>/releaseExecutable/kwa.kexe`, where `<target>`
@@ -389,5 +389,5 @@ build options.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [[decoder]] are decoded. A module that uses anything
   else, SIMD included, is reported as malformed.
-- Windows CI executes the embeddable runtime's unit tests only; the Windows CLI and native WASI
-  host backends are not available.
+- Windows CI executes the embeddable runtime's unit tests, including WASI clocks and randomness.
+  The Windows CLI and native filesystem/stream backends are not available.

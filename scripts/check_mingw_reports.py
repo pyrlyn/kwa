@@ -9,6 +9,7 @@ REQUIRED_SUITES = {
     "kwa.execution.InterpreterTest",
     "kwa.execution.aot.WindowsAotTest",
     "kwa.wasi.WasiCommandTest",
+    "kwa.wasi.WindowsHostSystemTest",
 }
 
 
