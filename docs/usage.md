@@ -14,9 +14,10 @@ native code. How execution works is in [[execution]], ahead-of-time compilation 
 
 ## Requirements
 
-- macOS on Apple Silicon or Linux on x86_64. Other hosts are not built. CI also has a Windows
-  job; it only installs the pinned tools and syntax-checks the Python runners, because this
-  repository has no `mingwX64` target and the runtime, AOT loader and shell tests are POSIX.
+- The CLI and its host features build on Apple Silicon macOS and x86_64 Linux. The
+  `:runtime` library also has a Windows x64 (MinGW) target for embedding the interpreter and
+  the common WASI facilities, including the in-memory filesystem. The Windows CI job also
+  requires a native runtime test run; the CLI is not built on Windows.
 - [mise](https://mise.jdx.dev/), then `mise install` in the repository root, for the JDK
   (Temurin 21), Python 3, `wasm-tools` and wasmtime. Versions are in [`mise.toml`](../mise.toml).
 - On macOS, the Xcode command line tools (the Kotlin/Native linker needs them).
@@ -41,6 +42,15 @@ mise run build-linux   # Linux
 
 The same Gradle tasks can still be run directly (`./gradlew :cli:linkReleaseExecutableMacosArm64`
 or `linkReleaseExecutableLinuxX64`).
+
+For a Windows x64 embedder, build the runtime library with
+`gradlew.bat :runtime:compileKotlinMingwX64`. On Windows, `gradlew.bat :runtime:mingwX64Test`
+runs the common runtime tests and the Windows AOT and WASI host tests. On another supported host,
+`./gradlew :runtime:linkDebugTestMingwX64` cross-links the Windows test executable but does not
+run it. Windows 10 or later exposes `kwa.wasi.HostClock` and `HostRandom` to embedders.
+The CLI, native AOT, WASI host filesystem and standard streams are not supported on Windows.
+The remaining host support is tracked in [issue #16](https://github.com/pyrlyn/kwa/issues/16).
+
 
 The executable is written to `cli/build/bin/<target>/releaseExecutable/kwa.kexe`, where `<target>`
 is `macosArm64` or `linuxX64`. `.kexe` is the suffix Kotlin/Native gives every executable; the file
@@ -246,9 +256,10 @@ mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 
 CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
 (interpreted and with `--aot`) and the WASI tests on Linux x86_64 first, then — only if that job
-is green — the same suite on macOS arm64, in parallel with a Windows job that only installs the
-mise toolchain and syntax-checks the Python runners. Every pull request and every push to `main`
-starts this workflow.
+is green — the same suite on macOS arm64. In parallel, Windows installs the same mise tools,
+syntax-checks the Python runners and runs `:runtime:mingwX64Test` on its native host. The Windows
+job removes old reports first, and rejects missing, empty, skipped or failing test results; it
+does not build or run the CLI. Every pull request and every push to `main` starts this workflow.
 
 ### WASI tests
 
@@ -378,5 +389,5 @@ build options.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [[decoder]] are decoded. A module that uses anything
   else, SIMD included, is reported as malformed.
-- Windows is not built. The Windows CI job does not compile KWA; it only installs the mise
-  toolchain and syntax-checks the Python test runners.
+- Windows CI executes the embeddable runtime's unit tests, including WASI clocks and randomness.
+  The Windows CLI and native filesystem/stream backends are not available.

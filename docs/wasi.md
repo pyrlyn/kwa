@@ -76,9 +76,24 @@ println(stdout.text())
 - Everything the guest sees goes through interfaces: `WasiClock`, `WasiRandom`, `WasiInput`,
   `WasiOutput` and `WasiFileSystem`. The common code has the in-memory versions (`ManualClock`,
   `SeededRandom`, `CapturedOutput`, `MemoryFileSystem`); the native code has the host ones
-  (`HostClock`, `HostRandom`, `HostStdin`, `HostOutput.STANDARD_OUTPUT`, `HostFileSystem`).
+  (`HostClock`, `HostRandom`, `HostStdin`, `HostOutput.STANDARD_OUTPUT`, `HostFileSystem`). Windows
+  provides its own `HostClock` and `HostRandom` alongside common WASI interfaces and the
+  in-memory implementations; it does not yet expose the host filesystem or streams.
 - `MemoryFileSystem` also has `createDirectories`, `writeFile`, `readFile`, `symlink`, `listNames`
   and `copyFrom(other)` for setting up and checking a guest's files.
+
+### Windows host clock and random adapters
+
+On Windows 10 or later, embedders can pass `WasiConfig(clock = HostClock, random = HostRandom)`
+without opening any directories. Realtime uses precise UTC FILETIME converted to Unix-epoch
+nanoseconds. Monotonic time uses the Windows performance counter and reports its tick interval rounded up
+to nanoseconds. Process and thread clocks report the sum of their kernel and user times.
+UTC and CPU timestamps use FILETIME's 100 ns unit; hardware precision and CPU accounting
+cadence are Windows-managed.
+Positive relative waits use a private waitable timer and do not change system timer settings.
+
+`HostRandom` writes directly into the requested slice using CNG's system-preferred RNG. A CNG
+or timer failure returns WASI `io` instead of silently substituting a weaker source or fake wait.
 
 ## How it works
 
@@ -135,7 +150,7 @@ sleep the thread until the earliest deadline when nothing else is ready.
   `runtime/src/commonTest/kotlin/kwa/wasi/` (`WasiCallsTest` for every non-file call,
   `WasiFilesTest` for descriptors and paths, `SandboxTest` for escapes and links,
   `MemoryFileSystemTest`, and `WasiCommandTest`, which runs a hand-assembled module).
-  `runtime/src/nativeTest/kotlin/kwa/wasi/HostFileSystemTest.kt` runs the same kind of checks on a
+  `runtime/src/posixTest/kotlin/kwa/wasi/HostFileSystemTest.kt` runs the same kind of checks on a
   real scratch directory under `build/`. `cli/src/commonTest/kotlin/kwa/cli/WasiRunTest.kt` covers
   the `kwa run` options. All run with `./gradlew check`.
 - `scripts/smoke.sh` runs `testdata/wasi/hello.wasm` and `testdata/wasi/copy.wasm` (built from the
@@ -171,7 +186,8 @@ and the Rust guest's output is identical to Wasmtime's.
   `openat`-style resolution (`O_NOFOLLOW` at every step) and is left for later.
 - `MemoryFileSystem` keeps each file in one array, so a file is at most about 2 GiB; times come
   from the clock it is given (0 when none is).
-- Windows is not built. The Windows CI job does not compile KWA; it only installs the mise toolchain and syntax-checks the Python test runners.
+- The Windows runtime supports host clocks and system randomness. Host files, standard streams
+  and the CLI remain unsupported.
 
 ## Preview 2, the Component Model and `wasi:http`
 

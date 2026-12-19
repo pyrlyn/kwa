@@ -84,13 +84,15 @@ and [[0006-wasi-preview1]].
 
 ## Source sets
 
-The code is Kotlin Multiplatform with two native targets, `macosArm64` and `linuxX64`, and no
-JVM target.
+Kotlin Multiplatform builds both modules for `macosArm64` and `linuxX64`. The runtime library
+also targets `mingwX64` for an embeddable Windows interpreter. There is no JVM target.
 
 | Source set | Holds |
 | --- | --- |
 | `commonMain` | Everything that does not touch the operating system: decoder, module model, validator, interpreter, LLVM emitter, artifact format, WASI calls, the in-memory file system, the CLI logic. |
-| `nativeMain` | POSIX code shared by both targets: running clang, `dlopen` and the calls into native code, the host file system, clock, random and standard streams, the CLI's `main`. |
+| Runtime `posixMain` | Unix-only AOT (clang, `dlopen`, native bindings) and WASI host filesystem, clocks, random and streams. |
+| Runtime `mingwX64Main` | Windows SDK clocks and randomness, plus explicit unsupported AOT operations. The interpreter and in-memory WASI stay common. |
+| CLI `nativeMain` | POSIX I/O, WASI host integration and the CLI's `main`. |
 | `macosMain`, `linuxMain` | The few calls whose C types differ between the two platforms (`HostStat.kt`), behind `internal expect` functions. |
 
 The CLI keeps its logic in `commonMain` behind the `CliIo` and `WasiHost` interfaces, so the unit
