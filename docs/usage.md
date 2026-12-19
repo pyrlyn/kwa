@@ -16,8 +16,8 @@ native code. How execution works is in [[execution]], ahead-of-time compilation 
 
 - The CLI and its host features build on Apple Silicon macOS and x86_64 Linux. The
   `:runtime` library also has a Windows x64 (MinGW) target for embedding the interpreter and
-  the common WASI facilities, including the in-memory filesystem. The Windows CI job still
-  only checks the pinned tools and Python syntax; it does not run the Windows runtime tests.
+  the common WASI facilities, including the in-memory filesystem. The Windows CI job also
+  requires a native runtime test run; the CLI is not built on Windows.
 - [mise](https://mise.jdx.dev/), then `mise install` in the repository root, for the JDK
   (Temurin 21), Python 3, `wasm-tools` and wasmtime. Versions are in [`mise.toml`](../mise.toml).
 - On macOS, the Xcode command line tools (the Kotlin/Native linker needs them).
@@ -256,9 +256,10 @@ mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 
 CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
 (interpreted and with `--aot`) and the WASI tests on Linux x86_64 first, then — only if that job
-is green — the same suite on macOS arm64, in parallel with a Windows job that only installs the
-mise toolchain and syntax-checks the Python runners. Every pull request and every push to `main`
-starts this workflow.
+is green — the same suite on macOS arm64. In parallel, Windows installs the same mise tools,
+syntax-checks the Python runners and runs `:runtime:mingwX64Test` on its native host. The Windows
+job removes old reports first, and rejects missing, empty, skipped or failing test results; it
+does not build or run the CLI. Every pull request and every push to `main` starts this workflow.
 
 ### WASI tests
 
@@ -388,5 +389,5 @@ build options.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [[decoder]] are decoded. A module that uses anything
   else, SIMD included, is reported as malformed.
-- Windows only targets the embeddable runtime. The Windows CI job does not compile or execute it;
-  it only installs the mise toolchain and syntax-checks the Python test runners.
+- Windows CI executes the embeddable runtime's unit tests only; the Windows CLI and native WASI
+  host backends are not available.
