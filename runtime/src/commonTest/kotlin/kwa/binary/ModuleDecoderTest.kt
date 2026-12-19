@@ -530,7 +530,7 @@ class ModuleDecoderTest {
     @Test
     fun unknownSectionIdsAreRejected() {
         assertDecodeError(DecodeError.InvalidSectionId, offset = Wasm.HEADER.size) {
-            decodeModule(Wasm.module(Wasm.bytes(0x0D, 0x00)))
+            decodeModule(Wasm.module(Wasm.bytes(0x0E, 0x00)))
         }
         assertDecodeError(DecodeError.InvalidSectionId) { decodeModule(Wasm.module(Wasm.bytes(0x7F, 0x00))) }
     }

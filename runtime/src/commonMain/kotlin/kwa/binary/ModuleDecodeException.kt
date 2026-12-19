@@ -55,6 +55,9 @@ public enum class DecodeError {
 
     /** A function body names a data segment, but the module has no data count section. */
     DataCountRequired,
+
+    /** A tag uses an attribute other than the defined exception attribute. */
+    InvalidTagAttribute,
 }
 
 /** A binary that is not a well-formed module. [offset] is the byte position of the offending item. */
