@@ -7,7 +7,6 @@ import kwa.module.NumericOp
 import kwa.module.ConstExpression
 import kwa.module.Global
 import kwa.module.GlobalType
-import kwa.module.LocalGroup
 import kwa.module.ValueType
 import kwa.validation.body
 import kwa.validation.testModule
