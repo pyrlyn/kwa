@@ -106,8 +106,9 @@ public class ModuleInstance internal constructor(
  *
  * With [precompiled] (loaded by [kwa.execution.aot.loadArtifact] from an artifact of this very
  * [module]) the functions it covers run as native code; the others run in the interpreter.
- * Native code does not meter gas, so a store with [StoreLimits.gas] refuses [precompiled]; the
- * memory cap of [StoreLimits.maxMemoryBytes] applies, as `memory.grow` goes through the store.
+ * Native code neither meters gas nor checks for interruption, so a store with [StoreLimits.gas]
+ * or [StoreLimits.interruptible] refuses [precompiled]. The memory cap of [StoreLimits.maxMemoryBytes]
+ * applies, as `memory.grow` goes through the store.
  */
 public fun Store.instantiate(
     module: Module,
@@ -116,6 +117,9 @@ public fun Store.instantiate(
 ): ModuleInstance {
     require(precompiled == null || precompiled.module === module) { "the precompiled code belongs to another module" }
     require(precompiled == null || !metered) { "native code does not meter gas; a store with gas runs modules in the interpreter" }
+    require(precompiled == null || !limits.interruptible) {
+        "native code has no interrupt checkpoints; an interruptible store runs modules in the interpreter"
+    }
     val instance = ModuleInstance(this, module)
     link(instance, imports)
     for ((index, typeIndex) in module.functions.withIndex()) {
