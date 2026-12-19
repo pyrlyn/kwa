@@ -22,6 +22,7 @@ the tasks that wrap the Gradle and test commands; the scripts themselves are unc
 clang is the platform compiler (Xcode on macOS, the distribution's on Linux) and is not installed
 by mise.
 
+- [docs/Home.md](docs/Home.md) — the map of all documentation; `docs/` is an Obsidian vault.
 - [docs/usage.md](docs/usage.md) — building, the `kwa` command, tests, limits.
 - [docs/decoder.md](docs/decoder.md) — what the binary decoder accepts and how it reports malformed input.
 - [docs/validation.md](docs/validation.md) — what the validator checks and how it reports invalid modules.

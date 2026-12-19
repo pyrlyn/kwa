@@ -1,9 +1,16 @@
+---
+title: "Binary decoder"
+tags:
+  - kwa
+  - reference
+---
+
 # Binary decoder
 
 The decoder is the first stage of the engine pipeline described in the
 [README](../README.md#architecture-overview): decode → validate → instantiate → execute. It answers
 one question: is this byte sequence a module? Whether the module is type-correct is the next stage,
-[validation](validation.md).
+[[validation]].
 
 ## What it does
 
@@ -85,7 +92,7 @@ multi-value block types, bulk memory and reference types (`0xFC 8`–`17`, `ref.
 ### Left for later tasks
 
 - **Validation** is a separate step: a decoded module can still be invalid, for example with an
-  export that names a function that does not exist. See [validation.md](validation.md).
+  export that names a function that does not exist. See [[validation]].
 - **Vector instructions.** The `v128` value type is decoded, but every instruction with the `0xFD`
   prefix is reported as `InvalidOpcode`. SIMD is task T11.
 - **Custom sections.** They are kept but not interpreted, including the `name` section.
@@ -161,7 +168,7 @@ and everything else is always rejected.
 - One test decodes `testdata/exports.wasm`, a module produced by `wasm-tools`, to check the decoder
   against a real toolchain's output.
 - The official core tests run through the linked executable with `scripts/spec.py`; see
-  [usage.md](usage.md#official-core-tests). All 719 binary `assert_malformed` modules must be
+  [[usage#Official core tests|usage.md]]. All 719 binary `assert_malformed` modules must be
   rejected by the decoder, and every other binary module must decode.
 
 A new malformed-input rule comes with a test that fails without it.
@@ -173,6 +180,6 @@ A new malformed-input rule comes with a test that fails without it.
 - A decoded `Module` holds one object per vector element and one per instruction that has
   immediates; instructions without immediates are shared. The model is therefore several times
   larger than the binary. The count check bounds the number of elements by the input size, not by a
-  configurable limit; the few implementation limits are applied by [validation](validation.md).
+  configurable limit; the few implementation limits are applied by [[validation]].
 - There is no streaming and no lazy decoding of function bodies.
 - A decoded instruction does not remember its byte offset.

@@ -1,3 +1,10 @@
+---
+title: "0001. Project layout and the scope of the first decoder"
+tags:
+  - kwa
+  - adr
+---
+
 # 0001. Project layout and the scope of the first decoder
 
 ## Context

@@ -15,6 +15,7 @@ import kwa.module.FunctionType
 import kwa.module.ValueType
 import kwa.validation.ModuleValidationException
 import kwa.validation.validateModule
+import kwa.wasi.HostFileSystem
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -433,6 +434,25 @@ class AotTest {
     fun aMissingCompilerIsReported() {
         val failure = assertFailsWith<AotException> { compileArtifact(AOT_MODULE, AotOptions(compiler = "kwa-no-such-clang")) }
         assertEquals(AotError.Toolchain, failure.error)
+    }
+
+    @Test
+    fun theCompilerWorksInADirectoryOfItsOwn() {
+        // Regression: the IR, the library and the log were `<unique name>.ll`, `.so` and `.log` next to
+        // each other in the shared scratch directory, where another user could put them first.
+        val shared = createScratchDirectory(scratchDirectory(AotOptions()))
+        try {
+            // `echo` exits with 0 and builds nothing, so the failure names the library it expected.
+            val options = AotOptions(compiler = "echo", scratchDirectory = shared)
+            val failure = assertFailsWith<AotException> { compileArtifact(AOT_MODULE, options) }
+            val message = failure.message.orEmpty()
+            val path = message.substring(message.indexOf(shared), message.indexOf(SCRATCH_LIBRARY))
+            assertTrue(path.startsWith("$shared/kwa-aot-") && path.endsWith("/"), message)
+            assertEquals(1, path.removePrefix("$shared/").count { it == '/' }, message)
+            assertTrue(HostFileSystem(shared).list(emptyList()).isEmpty(), "the scratch files are gone")
+        } finally {
+            removeDirectory(shared)
+        }
     }
 
     @Test

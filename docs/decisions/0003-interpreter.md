@@ -1,7 +1,14 @@
+---
+title: "0003. The interpreter"
+tags:
+  - kwa
+  - adr
+---
+
 # 0003. The interpreter
 
 The code representation chosen here (option 2, stack code) was replaced by register code in
-[decision 0004](0004-register-bytecode.md); the rest stands.
+[[0004-register-bytecode|decision 0004]]; the rest stands.
 
 ## Context
 
