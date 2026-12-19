@@ -1,9 +1,16 @@
+---
+title: "Building and using KWA"
+tags:
+  - kwa
+  - guide
+---
+
 # Building and using KWA
 
 KWA is in Phase 1 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
 WebAssembly 2.0 modules (without SIMD) with an interpreter, and can compile them ahead of time to
-native code. How execution works is in [execution.md](execution.md), ahead-of-time compilation in
-[aot.md](aot.md).
+native code. How execution works is in [[execution]], ahead-of-time compilation in
+[[aot]].
 
 ## Requirements
 
@@ -18,10 +25,10 @@ Nothing else is needed to build and to run the unit tests. `mise run check` (or 
 downloads Gradle itself, the Kotlin Gradle plugin and, on the first native build, the
 Kotlin/Native compiler into `~/.konan`.
 
-The [official core tests](#official-core-tests) additionally need the `third_party/spec` submodule,
+The [[#Official core tests|official core tests]] additionally need the `third_party/spec` submodule,
 Python 3 and [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools).
 
-[Ahead-of-time compilation](aot.md) (`kwa compile`, the AOT unit tests and the AOT checks of the
+[[aot|Ahead-of-time compilation]] (`kwa compile`, the AOT unit tests and the AOT checks of the
 smoke test) needs clang: on macOS the one of the Xcode command line tools, on Linux the
 distribution's. Running an artifact needs no toolchain.
 
@@ -90,7 +97,7 @@ whose index points at nothing is printed as `<kind> "<name>" <unresolved index N
 
 ### `kwa validate`
 
-Decodes each file and checks it against the [validation rules](validation.md). A valid module gets
+Decodes each file and checks it against the [[validation|validation rules]]. A valid module gets
 one line on standard output; any other file gets one line on standard error:
 
 ```console
@@ -111,7 +118,7 @@ valid.
 ### `kwa run`
 
 Decodes, validates and instantiates the module (its start function runs) with the
-[WASI preview 1](wasi.md) imports. Without an export name, or with `--` after the file, it runs the
+[[wasi|WASI preview 1]] imports. Without an export name, or with `--` after the file, it runs the
 module as a WASI command:
 
 ```console
@@ -122,7 +129,7 @@ hello, wasi
 ```
 
 The WASI options (`--dir HOST[::GUEST]`, `--memdir [HOST::]GUEST`, `--env KEY=VALUE`), the exit
-status of a command and what the guest can reach are in [wasi.md](wasi.md#running-a-program).
+status of a command and what the guest can reach are in [[wasi#Running a program|wasi.md]].
 
 With an export name, it calls that function with the arguments and prints each result on its own
 line:
@@ -152,10 +159,10 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   `call stack exhausted`; and, with the options below, `out of gas` and `resource limit exceeded`.
 - A wrong number of arguments or one that does not parse is a usage error (exit status 2).
 
-Options, before the file (the WASI ones are in [wasi.md](wasi.md#running-a-program)):
+Options, before the file (the WASI ones are in [[wasi#Running a program|wasi.md]]):
 
 - `--gas <n>`: the guest may execute about `n` Wasm instructions (start function included), then
-  traps with `out of gas`. How gas is charged is in [execution](execution.md#limits-for-guests).
+  traps with `out of gas`. How gas is charged is in [[execution#Limits for guests|execution]].
 - `--max-memory <bytes>`: caps each linear memory. A module whose memory starts larger fails with
   `trap: resource limit exceeded`; `memory.grow` past the cap returns -1. A cap below 65536 bytes
   gives a one-page memory with only that many bytes.
@@ -170,8 +177,8 @@ $ kwa run --gas 100000000 testdata/bench.wasm fib 20
 Each of these takes a whole number of zero or more and may appear once; anything else is a usage
 error.
 
-- `--allow-precompiled`: the file is an artifact of [`kwa compile`](#kwa-compile) rather than a
-  module; its compiled functions run as native code ([AOT](aot.md)), WASI commands included.
+- `--allow-precompiled`: the file is an artifact of [[#`kwa compile`|`kwa compile`]] rather than a
+  module; its compiled functions run as native code ([[aot|AOT]]), WASI commands included.
   `--max-memory` and the WASI options apply; `--gas` cannot be combined with it (native code does
   not meter), which is a usage error. An artifact that is malformed, or was built by another engine
   version, for another target or from another module, is refused with
@@ -195,12 +202,12 @@ Decodes and validates the module, compiles every supported function ahead of tim
 with clang and writes the artifact, by default next to the input with the extension `.cwasm`. It
 prints how many functions were compiled and, for each function that stays in the interpreter, its
 index and the reason. `--emit-llvm` also writes the LLVM IR the native code was built from. The
-compiler is `clang` on the `PATH` unless `KWA_CC` names another one. See [AOT](aot.md) for how it
+compiler is `clang` on the `PATH` unless `KWA_CC` names another one. See [[aot|AOT]] for how it
 works, what is compiled, and its limits.
 
 ### `kwa script`
 
-The execution half of the [official core tests](#official-core-tests). `scripts/spec.py` writes one
+The execution half of the [[#Official core tests|official core tests]]. `scripts/spec.py` writes one
 text file per `.wast` script, one command per line, and `kwa script` runs them in one store so that
 registered modules stay linked. It prints `<line> ok` or `<line> fail <reason>` for every command
 and exits with 1 if any failed. With `--aot` (`scripts/spec.py --aot`) every module is
@@ -252,7 +259,7 @@ mise run wasi-guests -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
 `scripts/wasi.py` runs the official wasi-testsuite (preview 1), `scripts/wasi-guests.sh` a small
-Rust program; both can compare with Wasmtime. Both are described in [wasi.md](wasi.md#tests).
+Rust program; both can compare with Wasmtime. Both are described in [[wasi#Tests|wasi.md]].
 
 ### Official core tests
 
@@ -322,7 +329,7 @@ Options:
   `third_party/spec/test/core`). The default full run is `mise run spec -- <kwa>`.
 - `--wasm-tools PATH` names the `wasm-tools` executable when it is not on `PATH`.
 - `--aot` runs every module as native code: `kwa script --aot` compiles it ahead of time, writes
-  and reloads the artifact, and instantiates from it ([AOT](aot.md#tests)). Slower, since clang runs
+  and reloads the artifact, and instantiates from it ([[aot#Tests|AOT]]). Slower, since clang runs
   once per module.
 - `--keep DIR` keeps the converted modules in `DIR`, which must not exist, to rerun `kwa` on one of
   them by hand. Each `FAIL` line ends with the file's path inside that directory.
@@ -357,19 +364,19 @@ wasm-tools parse testdata/run.wat -o testdata/run.wasm
 
 ## Options
 
-`kwa run` takes `--gas` and `--max-memory` (see [`kwa run`](#kwa-run)) and the WASI options
-`--dir`, `--memdir` and `--env` ([wasi.md](wasi.md#running-a-program)); all are off unless given, and
+`kwa run` takes `--gas` and `--max-memory` (see [[#`kwa run`|`kwa run`]]) and the WASI options
+`--dir`, `--memdir` and `--env` ([[wasi#Running a program|wasi.md]]); all are off unless given, and
 a guest sees no host directory or variable that is not named. There are no environment variables or
 build options.
 
 ## Limits
 
 - Execution limits (memory and table sizes, call depth, gas, speed) are listed in
-  [execution.md](execution.md#limits).
-- `run` provides only WASI preview 1; its own limits are in [wasi.md](wasi.md#limits).
+  [[execution#Limits|execution.md]].
+- `run` provides only WASI preview 1; its own limits are in [[wasi#Limits|wasi.md]].
 - `validate` stops at the first error of each file.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
-- Only the features listed in [decoder.md](decoder.md) are decoded. A module that uses anything
+- Only the features listed in [[decoder]] are decoded. A module that uses anything
   else, SIMD included, is reported as malformed.
 - Windows is not built. The Windows CI job does not compile KWA; it only installs the mise
   toolchain and syntax-checks the Python test runners.

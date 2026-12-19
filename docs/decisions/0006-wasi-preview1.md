@@ -1,3 +1,10 @@
+---
+title: "0006. WASI preview 1"
+tags:
+  - kwa
+  - adr
+---
+
 # 0006. WASI preview 1
 
 ## Context

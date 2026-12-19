@@ -14,7 +14,9 @@ import platform.posix.fopen
 import platform.posix.fread
 import platform.posix.fwrite
 import platform.posix.getenv
+import platform.posix.mkdtemp
 import platform.posix.mkstemp
+import platform.posix.rmdir
 import platform.posix.strerror
 import platform.posix.system
 import platform.posix.unlink
@@ -44,6 +46,22 @@ internal fun createScratchFile(directory: String): String {
     if (fd < 0) throw AotException(AotError.Toolchain, "cannot create a scratch file in $directory: ${lastError()}")
     close(fd)
     return template.decodeToString(0, template.size - 1)
+}
+
+/**
+ * Creates a new directory in [directory] with a unique name and returns its path. `mkdtemp` gives
+ * it to this user alone, so files with fixed names inside it cannot be planted or swapped by
+ * another user of a shared scratch directory such as `/tmp`.
+ */
+internal fun createScratchDirectory(directory: String): String {
+    val template = "$directory/$SCRATCH_TEMPLATE".encodeToByteArray() + 0
+    template.usePinned { mkdtemp(it.addressOf(0)) }
+        ?: throw AotException(AotError.Toolchain, "cannot create a scratch directory in $directory: ${lastError()}")
+    return template.decodeToString(0, template.size - 1)
+}
+
+internal fun removeDirectory(path: String) {
+    rmdir(path)
 }
 
 internal fun writeWholeFile(

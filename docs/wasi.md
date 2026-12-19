@@ -1,11 +1,18 @@
+---
+title: "WASI preview 1"
+tags:
+  - kwa
+  - reference
+---
+
 # WASI preview 1
 
 KWA implements [WASI preview 1](https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md),
 the `wasi_snapshot_preview1` imports of a core module. Programs built for `wasm32-wasip1` (Rust,
 C with wasi-sdk, AssemblyScript, Kotlin/Wasm `wasmWasi`) run with `kwa run` and can be embedded
 through `kwa.wasi.Wasi`. The design and the alternatives are in
-[decision 0006](decisions/0006-wasi-preview1.md); preview 2 and `wasi:http` are
-[further down](#preview-2-the-component-model-and-wasihttp).
+[[0006-wasi-preview1|decision 0006]]; preview 2 and `wasi:http` are
+[[#Preview 2, the Component Model and `wasi:http`|further down]].
 
 ## Running a program
 
@@ -25,11 +32,12 @@ $ kwa run --dir ./data::/data --env GREETING=hello guest.wasm -- /data a b
   `HOST` taken at start. The guest can read and write it freely; nothing reaches the disk, and
   everything is discarded at exit.
 - `--env KEY=VALUE` adds an environment variable; the guest sees no other variable of the host.
-- `--gas` and `--max-memory` apply to WASI programs too ([usage](usage.md#kwa-run)).
+- `--gas` and `--max-memory` apply to WASI programs too ([[usage#`kwa run`|usage]]).
 
 A usage error (a bad option, a missing host directory) exits with 2, a module that does not link
 or has no `_start` with 1, a trap with 1, and otherwise the guest's own status. The guest's standard
-streams are KWA's; nothing of KWA's own is written to standard output.
+streams are KWA's; nothing of KWA's own is written to standard output. A command that exports no
+`memory` still runs; a WASI call that takes a pointer then returns `fault`.
 
 WASI is off unless a guest imports it: a module without `wasi_snapshot_preview1` imports runs
 exactly as before, and nothing is given to a guest that `--dir`, `--memdir` and `--env` do not name.

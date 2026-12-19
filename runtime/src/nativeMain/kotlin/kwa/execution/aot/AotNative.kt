@@ -41,6 +41,11 @@ private const val OPTIMIZATION = "-O2"
  */
 private const val LINUX_X64_CPU = "-march=x86-64-v2"
 
+/** The files of one compiler run, inside its scratch directory. */
+private const val SCRATCH_SOURCE = "module.ll"
+internal const val SCRATCH_LIBRARY = "module.so"
+private const val SCRATCH_LOG = "clang.log"
+
 /** Every target AOT supports, whatever the host. */
 internal val AOT_TARGETS: List<String> = listOf(MACOS_ARM64_TRIPLE, LINUX_X64_TRIPLE)
 
@@ -85,10 +90,11 @@ internal fun buildLibrary(
     options: AotOptions,
     link: Boolean = true,
 ): ByteArray {
-    val base = createScratchFile(scratchDirectory(options))
-    val source = "$base.ll"
-    val library = "$base.so"
-    val log = "$base.log"
+    // The compiler's input and output have fixed names, so they live in a directory of their own.
+    val scratch = createScratchDirectory(scratchDirectory(options))
+    val source = "$scratch/$SCRATCH_SOURCE"
+    val library = "$scratch/$SCRATCH_LIBRARY"
+    val log = "$scratch/$SCRATCH_LOG"
     try {
         writeWholeFile(source, ir.encodeToByteArray())
         val compiler = compilerOf(options)
@@ -102,7 +108,8 @@ internal fun buildLibrary(
         }
         return readWholeFile(library)
     } finally {
-        listOf(base, source, library, log).forEach(::removeFile)
+        listOf(source, library, log).forEach(::removeFile)
+        removeDirectory(scratch)
     }
 }
 

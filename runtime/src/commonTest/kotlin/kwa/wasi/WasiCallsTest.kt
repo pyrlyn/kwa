@@ -229,6 +229,17 @@ class WasiCallsTest {
     }
 
     @Test
+    fun pollReadsTheTimeoutAsUnsigned() {
+        // Regression: a timeout above 2^63 - 1 was read as negative and the poll returned at once.
+        val harness = Harness()
+        val start = harness.clock.nanoseconds
+        harness.subscribe(0, 1, EventType.Clock, ClockId.Monotonic.ordinal, timeout = -1)
+        harness.ok("poll_oneoff", BUFFER, BUFFER + SUBSCRIPTION_SIZE, 1, RESULT)
+        assertEquals(1, harness.i32(RESULT))
+        assertEquals(Long.MAX_VALUE, harness.clock.nanoseconds - start)
+    }
+
+    @Test
     fun pollReportsDescriptorsReadyAtOnce() {
         val harness = Harness()
         val start = harness.clock.nanoseconds

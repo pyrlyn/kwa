@@ -2,11 +2,11 @@ package kwa.execution.aot
 
 import kwa.execution.mainFunction
 import kwa.module.Instruction
+import kwa.module.LocalGroup
 import kwa.module.NumericOp
 import kwa.module.ConstExpression
 import kwa.module.Global
 import kwa.module.GlobalType
-import kwa.module.LocalGroup
 import kwa.module.ValueType
 import kwa.validation.body
 import kwa.validation.testModule
@@ -84,5 +84,12 @@ class LlvmEmitterTest {
         val emitted = emitLlvmModule(module, TRIPLE)
         assertEquals(emptyList(), emitted.compiled)
         assertNotNull(emitted.fallbacks[0])
+    }
+
+    @Test
+    fun aFunctionWithMoreLocalsThanAFrameHoldsIsLeftToTheInterpreter() {
+        // Regression: the emitter expanded the locals, one alloca each, before anything bounded them.
+        val module = mainFunction(locals = listOf(LocalGroup(UInt.MAX_VALUE, ValueType.I64)))
+        assertEquals(mapOf(0 to "more locals than a frame holds"), emitLlvmModule(module, TRIPLE).fallbacks)
     }
 }
