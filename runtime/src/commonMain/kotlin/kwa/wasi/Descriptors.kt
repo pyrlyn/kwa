@@ -10,6 +10,8 @@ internal sealed class Descriptor(
 
     abstract val type: FileType
 
+    open fun release() {}
+
     fun has(right: Right): Boolean = rightsBase and right.bit != 0L
 
     /** Fails with [Errno.NotCapable] unless the descriptor holds [right]. */
@@ -38,6 +40,8 @@ internal class FileDescriptor(
     var position: Long = 0
 
     override val type: FileType get() = FileType.RegularFile
+
+    override fun release() = file.close()
 }
 
 /**
@@ -50,8 +54,13 @@ internal class DirectoryDescriptor(
     val preopenName: String?,
     rightsBase: Long,
     rightsInheriting: Long,
+    private val owned: OwnedDirectory? = null,
 ) : Descriptor(rightsBase, rightsInheriting) {
     override val type: FileType get() = FileType.Directory
+
+    override fun release() {
+        owned?.close()
+    }
 }
 
 /** The rights a regular file can hold. */

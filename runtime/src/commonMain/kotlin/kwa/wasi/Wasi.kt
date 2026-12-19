@@ -70,8 +70,9 @@ private const val STDERR = 2
  */
 public class Wasi(
     private val config: WasiConfig,
-) {
+) : AutoCloseable {
     private val descriptors = HashMap<Int, Descriptor>()
+    private var closed = false
     private var boundMemory: GuestMemory? = null
     private val arguments = config.arguments.map { it.encodeToByteArray() }
     private val environment = config.environment.map { it.encodeToByteArray() }
@@ -92,11 +93,13 @@ public class Wasi(
         store: Store,
         fallback: ImportResolver = ImportResolver.NONE,
     ): ImportResolver {
+        checkOpen()
         val defined =
             functions.getOrPut(store) {
                 definitions().associate { definition ->
                     definition.name to
                         store.hostFunction(FunctionType(definition.parameters, definition.results)) { values ->
+                            checkOpen()
                             definition.call(values)
                         }
                 }
@@ -116,7 +119,35 @@ public class Wasi(
 
     /** Lets the WASI calls reach [memory]: for embedders whose guest imports its memory. */
     public fun bind(memory: MemoryInstance) {
+        checkOpen()
         boundMemory = GuestMemory(memory)
+    }
+
+    /**
+     * Releases guest-owned descriptors after the last call to this instance. The embedder still
+     * owns the preopens and streams supplied in [WasiConfig]. Idempotent; cannot be rebound.
+     */
+    public override fun close() {
+        if (closed) return
+        closed = true
+        boundMemory = null
+        functions.clear()
+        val remaining = descriptors.values.toList()
+        descriptors.clear()
+        var failure: Throwable? = null
+        for (descriptor in remaining) {
+            try {
+                descriptor.release()
+            } catch (error: Throwable) {
+                if (failure == null) failure = error
+                else if (failure !== error) failure.addSuppressed(error)
+            }
+        }
+        failure?.let { throw it }
+    }
+
+    private fun checkOpen() {
+        check(!closed) { "Wasi is closed" }
     }
 
     /**
