@@ -358,4 +358,82 @@ class WasiFilesTest {
         assertEquals(Errno.IllegalSequence, harness.call("path_open", SANDBOX_FD, 0, PATH, 2, 0, 0L, 0L, 0, RESULT))
         assertEquals(Errno.Invalid, harness.openError("f", oflags = 1 shl 4))
     }
+
+    @Test
+    fun pwriteWithOverflowingOffsetReturnsFileTooBig() {
+        val harness = Harness()
+        val fd = harness.open("f", OFLAG_CREATE)
+        val length = harness.put(BUFFER, "abc")
+        harness.iovec(BUFFER, length)
+        assertEquals(Errno.FileTooBig, harness.call("fd_pwrite", fd, IOVECS, 1, Long.MAX_VALUE, RESULT))
+    }
+
+    @Test
+    fun symlinkTrailingSlashAndBadTargets() {
+        val harness = Harness()
+        harness.files.writeFile("file", "x")
+        val targetLen = harness.put(PATH, "file/")
+        val linkLen = harness.put(SECOND_PATH, "link-slash")
+        harness.ok("path_symlink", PATH, targetLen, SANDBOX_FD, SECOND_PATH, linkLen)
+        val queryLen = harness.put(PATH, "link-slash")
+        assertEquals(
+            Errno.NotDirectory,
+            harness.call("path_filestat_get", SANDBOX_FD, LOOKUP_SYMLINK_FOLLOW, PATH, queryLen, BUFFER),
+        )
+        assertEquals(Errno.NotDirectory, harness.openError("link-slash", lookup = LOOKUP_SYMLINK_FOLLOW))
+
+        val emptyLinkLen = harness.put(SECOND_PATH, "empty-link")
+        assertEquals(Errno.NoEntry, harness.call("path_symlink", PATH, 0, SANDBOX_FD, SECOND_PATH, emptyLinkLen))
+
+        val nulTargetLen = harness.put(PATH, "a\u0000b")
+        val nulLinkLen = harness.put(SECOND_PATH, "nul-link")
+        assertEquals(Errno.Invalid, harness.call("path_symlink", PATH, nulTargetLen, SANDBOX_FD, SECOND_PATH, nulLinkLen))
+    }
+
+    @Test
+    fun pathOpenWithBadResultPointerDoesNotLeakOrCreate() {
+        val harness = Harness()
+        val pathLength = harness.put(PATH, "ghost")
+        val result =
+            harness.call(
+                "path_open",
+                SANDBOX_FD,
+                0,
+                PATH,
+                pathLength,
+                OFLAG_CREATE,
+                WRITE_RIGHTS,
+                0L,
+                0,
+                65534,
+            )
+        assertEquals(Errno.Fault, result)
+        assertNull(harness.files.readFile("ghost"))
+        val fd = harness.open("real", OFLAG_CREATE)
+        assertEquals(SANDBOX_FD + 1, fd)
+    }
+
+    @Test
+    fun seekAndWriteWithBadPointersLeaveStateUnchanged() {
+        val harness = Harness()
+        harness.files.writeFile("f", "abcdef")
+        val fd = harness.open("f", rights = READ_RIGHTS or WRITE_RIGHTS)
+        assertEquals(Errno.Fault, harness.call("fd_seek", fd, 3L, 0, 65530))
+        harness.ok("fd_tell", fd, RESULT)
+        assertEquals(0L, harness.i64(RESULT))
+
+        val length = harness.put(BUFFER, "xy")
+        harness.iovec(BUFFER, length, 0)
+        harness.iovec(65530, 100, 1)
+        assertEquals(Errno.Fault, harness.call("fd_write", fd, IOVECS, 2, RESULT))
+        assertEquals("abcdef", harness.files.readFile("f")!!.decodeToString())
+        harness.ok("fd_tell", fd, RESULT)
+        assertEquals(0L, harness.i64(RESULT))
+
+        harness.iovec(BUFFER, length, 0)
+        assertEquals(Errno.Fault, harness.call("fd_write", fd, IOVECS, 1, 65534))
+        assertEquals("abcdef", harness.files.readFile("f")!!.decodeToString())
+        harness.ok("fd_tell", fd, RESULT)
+        assertEquals(0L, harness.i64(RESULT))
+    }
 }

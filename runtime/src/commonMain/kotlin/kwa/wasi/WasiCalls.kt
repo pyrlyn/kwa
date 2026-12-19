@@ -71,17 +71,17 @@ internal class WasiCalls(
             call("fd_filestat_get", I32, I32) { writeFileStat(int(1), fileStat(int(0))) },
             call("fd_filestat_set_size", I32, I64) { setSize(int(0), long(1)) },
             call("fd_filestat_set_times", I32, I64, I64, I32) { setFdTimes(int(0), long(1), long(2), int(3)) },
-            call("fd_pread", I32, I32, I32, I64, I32) { memory.setI32(int(4), pread(int(0), int(1), int(2), long(3))) },
+            call("fd_pread", I32, I32, I32, I64, I32) { memory.setI32(int(4), pread(int(0), int(1), int(2), long(3), int(4))) },
             call("fd_prestat_get", I32, I32) { prestat(int(0), int(1)) },
             call("fd_prestat_dir_name", I32, I32, I32) { prestatName(int(0), int(1), int(2)) },
-            call("fd_pwrite", I32, I32, I32, I64, I32) { memory.setI32(int(4), pwrite(int(0), int(1), int(2), long(3))) },
-            call("fd_read", I32, I32, I32, I32) { memory.setI32(int(3), read(int(0), int(1), int(2))) },
+            call("fd_pwrite", I32, I32, I32, I64, I32) { memory.setI32(int(4), pwrite(int(0), int(1), int(2), long(3), int(4))) },
+            call("fd_read", I32, I32, I32, I32) { memory.setI32(int(3), read(int(0), int(1), int(2), int(3))) },
             call("fd_readdir", I32, I32, I32, I64, I32) { memory.setI32(int(4), readDirectory(int(0), int(1), int(2), long(3))) },
             call("fd_renumber", I32, I32) { renumber(int(0), int(1)) },
-            call("fd_seek", I32, I64, I32, I32) { memory.setI64(int(3), seek(int(0), long(1), int(2))) },
+            call("fd_seek", I32, I64, I32, I32) { memory.setI64(int(3), seek(int(0), long(1), int(2), int(3))) },
             call("fd_sync", I32) { sync(int(0), Right.FdSync) },
-            call("fd_tell", I32, I32) { memory.setI64(int(1), seek(int(0), 0, Whence.Current.ordinal)) },
-            call("fd_write", I32, I32, I32, I32) { memory.setI32(int(3), write(int(0), int(1), int(2))) },
+            call("fd_tell", I32, I32) { memory.setI64(int(1), seek(int(0), 0, Whence.Current.ordinal, int(1))) },
+            call("fd_write", I32, I32, I32, I32) { memory.setI32(int(3), write(int(0), int(1), int(2), int(3))) },
             call("path_create_directory", I32, I32, I32) { createDirectory(int(0), path(int(1), int(2))) },
             call("path_filestat_get", I32, I32, I32, I32, I32) {
                 writeFileStat(int(4), pathStat(int(0), int(1), path(int(2), int(3))))
@@ -93,7 +93,7 @@ internal class WasiCalls(
                 link(int(0), int(1), path(int(2), int(3)), int(4), path(int(5), int(6)))
             },
             call("path_open", I32, I32, I32, I32, I32, I64, I64, I32, I32) {
-                memory.setI32(int(8), open(int(0), int(1), path(int(2), int(3)), int(4), long(5), int(7)))
+                memory.setI32(int(8), open(int(0), int(1), path(int(2), int(3)), int(4), long(5), int(7), int(8)))
             },
             call("path_readlink", I32, I32, I32, I32, I32, I32) {
                 memory.setI32(int(5), readLink(int(0), path(int(1), int(2)), int(3), int(4)))
@@ -247,19 +247,29 @@ internal class WasiCalls(
 
     // Reading and writing.
 
+    /** Validates every non-empty iovec before any I/O so a bad buffer never leaves partial side effects. */
+    private fun checkedBuffers(
+        buffers: Int,
+        count: Int,
+    ): List<Pair<Int, Int>> =
+        memory.buffers(buffers, count).mapNotNull { (address, length) ->
+            if (length == 0) null else memory.check(address, length) to length
+        }
+
     private fun read(
         fd: Int,
         buffers: Int,
         count: Int,
+        resultAddress: Int,
     ): Int =
         when (val descriptor = descriptor(fd)) {
             is StreamDescriptor -> {
                 val input = descriptor.input ?: throw WasiException(Errno.BadFd, "descriptor $fd is not readable")
                 descriptor.require(Right.FdRead)
+                memory.check(resultAddress, Int.SIZE_BYTES)
+                val spans = checkedBuffers(buffers, count)
                 var total = 0
-                for ((address, length) in memory.buffers(buffers, count)) {
-                    if (length == 0) continue
-                    val start = memory.check(address, length)
+                for ((start, length) in spans) {
                     val read = input.read(memory.bytes, start, length)
                     total += read
                     if (read < length) break
@@ -268,7 +278,7 @@ internal class WasiCalls(
             }
 
             is FileDescriptor -> {
-                val read = readFile(descriptor, descriptor.position, buffers, count)
+                val read = readFile(descriptor, descriptor.position, buffers, count, resultAddress)
                 descriptor.position += read
                 read
             }
@@ -283,10 +293,11 @@ internal class WasiCalls(
         buffers: Int,
         count: Int,
         offset: Long,
+        resultAddress: Int,
     ): Int {
         val descriptor = file(fd, onDirectory = Errno.IsDirectory, onStream = Errno.InvalidSeek)
         if (offset < 0) throw WasiException(Errno.Invalid, "a negative offset")
-        return readFile(descriptor, offset, buffers, count)
+        return readFile(descriptor, offset, buffers, count, resultAddress)
     }
 
     private fun readFile(
@@ -294,13 +305,14 @@ internal class WasiCalls(
         position: Long,
         buffers: Int,
         count: Int,
+        resultAddress: Int,
     ): Int {
         if (!descriptor.readable) throw WasiException(Errno.BadFd, "the file is not open for reading")
         descriptor.require(Right.FdRead)
+        memory.check(resultAddress, Int.SIZE_BYTES)
+        val spans = checkedBuffers(buffers, count)
         var total = 0
-        for ((address, length) in memory.buffers(buffers, count)) {
-            if (length == 0) continue
-            val start = memory.check(address, length)
+        for ((start, length) in spans) {
             val read = descriptor.file.read(position + total, memory.bytes, start, length)
             total += read
             if (read < length) break
@@ -312,24 +324,26 @@ internal class WasiCalls(
         fd: Int,
         buffers: Int,
         count: Int,
+        resultAddress: Int,
     ): Int =
         when (val descriptor = descriptor(fd)) {
             is StreamDescriptor -> {
                 val output = descriptor.output ?: throw WasiException(Errno.BadFd, "descriptor $fd is not writable")
                 descriptor.require(Right.FdWrite)
+                memory.check(resultAddress, Int.SIZE_BYTES)
+                val spans = checkedBuffers(buffers, count)
                 var total = 0
-                for ((address, length) in memory.buffers(buffers, count)) {
-                    if (length == 0) continue
-                    output.write(memory.bytes, memory.check(address, length), length)
+                for ((start, length) in spans) {
+                    output.write(memory.bytes, start, length)
                     total += length
                 }
                 total
             }
 
             is FileDescriptor -> {
-                if (descriptor.flags and FDFLAG_APPEND != 0) descriptor.position = descriptor.file.stat().size
-                val written = writeFile(descriptor, descriptor.position, buffers, count)
-                descriptor.position += written
+                val position = if (descriptor.flags and FDFLAG_APPEND != 0) descriptor.file.stat().size else descriptor.position
+                val written = writeFile(descriptor, position, buffers, count, resultAddress)
+                descriptor.position = position + written
                 written
             }
 
@@ -343,10 +357,11 @@ internal class WasiCalls(
         buffers: Int,
         count: Int,
         offset: Long,
+        resultAddress: Int,
     ): Int {
         val descriptor = file(fd, onDirectory = Errno.IsDirectory, onStream = Errno.InvalidSeek)
         if (offset < 0) throw WasiException(Errno.Invalid, "a negative offset")
-        return writeFile(descriptor, offset, buffers, count)
+        return writeFile(descriptor, offset, buffers, count, resultAddress)
     }
 
     private fun writeFile(
@@ -354,13 +369,14 @@ internal class WasiCalls(
         position: Long,
         buffers: Int,
         count: Int,
+        resultAddress: Int,
     ): Int {
         if (!descriptor.writable) throw WasiException(Errno.BadFd, "the file is not open for writing")
         descriptor.require(Right.FdWrite)
+        memory.check(resultAddress, Int.SIZE_BYTES)
+        val spans = checkedBuffers(buffers, count)
         var total = 0
-        for ((address, length) in memory.buffers(buffers, count)) {
-            if (length == 0) continue
-            val start = memory.check(address, length)
+        for ((start, length) in spans) {
             total += descriptor.file.write(position + total, memory.bytes, start, length)
         }
         if (descriptor.flags and SYNC_FLAGS != 0) descriptor.file.sync()
@@ -371,10 +387,12 @@ internal class WasiCalls(
         fd: Int,
         offset: Long,
         whence: Int,
+        resultAddress: Int,
     ): Long {
         val descriptor = file(fd, onDirectory = Errno.BadFd, onStream = Errno.InvalidSeek)
         val origin = Whence.entries.getOrNull(whence) ?: throw WasiException(Errno.Invalid, "whence $whence")
         descriptor.require(if (origin == Whence.Current && offset == 0L) Right.FdTell else Right.FdSeek)
+        memory.check(resultAddress, Long.SIZE_BYTES)
         val position =
             when (origin) {
                 Whence.Set -> offset
@@ -589,11 +607,13 @@ internal class WasiCalls(
         oflags: Int,
         requested: Long,
         fdflags: Int,
+        resultAddress: Int,
     ): Int {
         val directory = directory(fd)
         directory.require(Right.PathOpen)
         if (oflags and OFLAGS_KNOWN.inv() != 0) throw WasiException(Errno.Invalid, "oflags $oflags")
         if (fdflags and FDFLAGS_KNOWN.inv() != 0) throw WasiException(Errno.Invalid, "fdflags $fdflags")
+        memory.check(resultAddress, Int.SIZE_BYTES)
         val create = oflags and OFLAG_CREATE != 0
         val exclusive = oflags and OFLAG_EXCLUSIVE != 0
         val truncate = oflags and OFLAG_TRUNCATE != 0
@@ -789,6 +809,8 @@ internal class WasiCalls(
     ) {
         val directory = directory(fd)
         directory.require(Right.PathSymlink)
+        if (target.isEmpty()) throw WasiException(Errno.NoEntry, "an empty symbolic link")
+        if (NUL in target) throw WasiException(Errno.Invalid, "a NUL in a symbolic link target")
         // Such a link could never be followed inside the sandbox, see resolvePath.
         if (target.startsWith("/")) throw WasiException(SANDBOX_ESCAPE, "a link to an absolute path")
         val resolved = resolvePath(directory.fileSystem, directory.path, path, followLast = false)
@@ -841,9 +863,16 @@ internal class WasiCalls(
                     if (clock == null || now == null) {
                         ready += Event(userdata, type, Errno.Invalid)
                     } else {
-                        val timeout = memory.i64(at + SUBSCRIPTION_CLOCK_TIMEOUT)
+                        val timeout = memory.i64(at + SUBSCRIPTION_CLOCK_TIMEOUT).toULong()
                         val absolute = memory.u16(at + SUBSCRIPTION_CLOCK_FLAGS) and SUBSCRIPTION_CLOCK_ABSOLUTE != 0
-                        timers += userdata to maxOf(0L, if (absolute) timeout - now else timeout)
+                        val delay =
+                            if (absolute) {
+                                val current = now.toULong()
+                                if (timeout <= current) 0UL else timeout - current
+                            } else {
+                                timeout
+                            }
+                        timers += userdata to delay.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
                     }
                 }
 

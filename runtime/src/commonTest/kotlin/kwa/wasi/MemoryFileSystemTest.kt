@@ -91,4 +91,28 @@ class MemoryFileSystemTest {
         assertEquals(Errno.NotDirectory, errno { files.createDirectories("a/b/c/d") })
         assertEquals(Errno.Invalid, errno { files.removeDirectory(emptyList()) })
     }
+
+    @Test
+    fun writeOverflowAndNegativePositionsFailWithErrno() {
+        val files = MemoryFileSystem()
+        val file = files.openFile(listOf("f"), read = true, write = true, create = true, exclusive = false, truncate = false)
+        val data = byteArrayOf(1, 2, 3, 4)
+        assertEquals(Errno.FileTooBig, errno { file.write(Long.MAX_VALUE, data, 0, data.size) })
+        assertEquals(Errno.FileTooBig, errno { file.write(Long.MAX_VALUE - 2, data, 0, data.size) })
+        assertEquals(Errno.Invalid, errno { file.write(-1, data, 0, data.size) })
+        assertEquals(Errno.Invalid, errno { file.read(-1, data, 0, data.size) })
+    }
+
+    @Test
+    fun zeroLengthWritePastEofDoesNotExtendFile() {
+        var now = 100L
+        val files = MemoryFileSystem { now }
+        files.writeFile("f", "abc")
+        val file = files.openFile(listOf("f"), read = true, write = true, create = false, exclusive = false, truncate = false)
+        now = 200L
+        assertEquals(0, file.write(100, ByteArray(0), 0, 0))
+        assertEquals(0, file.write(Long.MAX_VALUE, ByteArray(0), 0, 0))
+        assertEquals("abc", files.readFile("f")!!.decodeToString())
+        assertEquals(100L, file.stat().modified)
+    }
 }

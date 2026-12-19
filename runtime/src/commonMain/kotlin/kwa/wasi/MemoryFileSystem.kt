@@ -165,6 +165,7 @@ public class MemoryFileSystem(
             offset: Int,
             length: Int,
         ): Int {
+            if (position < 0) throw WasiException(Errno.Invalid, "a negative offset")
             if (position >= file.length) return 0
             val count = minOf(length.toLong(), file.length - position).toInt()
             file.data.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
@@ -178,6 +179,11 @@ public class MemoryFileSystem(
             offset: Int,
             length: Int,
         ): Int {
+            if (position < 0) throw WasiException(Errno.Invalid, "a negative offset")
+            if (length == 0) return 0
+            if (position > MAX_MEMORY_FILE_BYTES.toLong() - length) {
+                throw WasiException(Errno.FileTooBig, "$position + $length bytes")
+            }
             val end = position + length
             if (end > file.length) file.resize(end)
             buffer.copyInto(file.data, position.toInt(), offset, offset + length)

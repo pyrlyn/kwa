@@ -87,4 +87,16 @@ class SandboxTest {
         chain.symlink("one-more", previous)
         assertEquals(Errno.Loop, chain.resolveError("one-more", follow = true))
     }
+
+    @Test
+    fun symlinkTargetTrailingSlashAndNulAreHandled() {
+        val tree =
+            MemoryFileSystem().apply {
+                writeFile("file", "x")
+                symlink("to-file-slash", "file/")
+                symlink("nul-target", "a\u0000b")
+            }
+        assertEquals(true, resolvePath(tree, emptyList(), "to-file-slash", followLast = true).trailingSlash)
+        assertEquals(Errno.Invalid, tree.resolveError("nul-target", follow = true))
+    }
 }
