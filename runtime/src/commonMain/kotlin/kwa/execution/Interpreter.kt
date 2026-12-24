@@ -155,7 +155,9 @@ internal class Interpreter(
         var regs = stack
         var fp = fp
         var pc = 0
+        val interruptible = store.limits.interruptible
         while (true) {
+            if (interruptible) store.checkInterruption()
             when (val op = code[pc]) {
                 OP_UNREACHABLE -> {
                     throw Trap(TrapKind.Unreachable)

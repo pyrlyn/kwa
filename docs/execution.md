@@ -50,9 +50,10 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 
 | Type | Role |
 | --- | --- |
-| `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Not thread-safe. |
+| `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Only `interrupt()` is thread-safe. |
 | `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
 | `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
+| `Store(StoreLimits(interruptible = true))` | Allows a watchdog to request cancellation with `store.interrupt()`, without turning on gas. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
 | `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [[aot]]. |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
@@ -68,6 +69,22 @@ other exception becomes a trap of kind `HostFunction` with the exception as its 
 usable, with whatever the guest wrote before it.
 
 `instantiate` expects a module that passed `validateModule`; it does not validate again.
+
+### Host deadlines
+
+Keep store ownership on one thread. A watchdog may call `store.interrupt()` on an explicitly
+interruptible store. A recorded request remains in force across nested guest calls until the
+outer call exits. The next interpreter checkpoint throws `TrapKind.Interrupted`; the store can
+be used again. An idle store ignores requests instead of queuing them. Stop or join the watchdog
+before starting another call, since a late watchdog would otherwise target whichever guest call
+is active when it runs.
+
+Interruption is cooperative: the interpreter checks between register instructions, not inside
+host callbacks or within a single bulk operation. It is not a hard deadline, does not roll back
+writes, and does not pause a blocked system call. Precompiled code is rejected for an
+interruptible store because native code does not check these flags. The default store does not
+accept interruption requests. Test the native hand-off with `mise run check` on Linux or macOS.
+
 
 ## How it works
 

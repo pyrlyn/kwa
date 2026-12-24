@@ -1,3 +1,5 @@
+@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+
 package kwa.execution
 
 import kwa.module.FunctionType
@@ -6,6 +8,7 @@ import kwa.module.Limits
 import kwa.module.MemoryType
 import kwa.module.TableType
 import kwa.module.ValueType
+import kotlin.concurrent.atomics.AtomicInt
 
 /** A page of linear memory: 64 KiB. */
 public const val PAGE_SIZE: Int = 65536
@@ -31,10 +34,14 @@ internal const val NULL_REFERENCE: Long = -1L
 
 internal const val U32_MASK: Long = 0xFFFF_FFFFL
 
+private const val INTERRUPT_IDLE = 0
+private const val INTERRUPT_RUNNING = 1
+private const val INTERRUPT_REQUESTED = 2
+
 /**
  * Everything a set of instances can share: function, table, memory and global instances. A
  * reference value is only meaningful inside the store that made it, so instances that link
- * against each other must live in one store. A store is not thread-safe.
+ * against each other must live in one store. Only [interrupt] is safe to call from another thread.
  */
 public class Store(
     /** What the code in this store may use; no limits by default. */
@@ -57,6 +64,24 @@ public class Store(
             require(value != null && value >= 0) { "gas must be zero or more" }
             gasLeft = value
         }
+
+    private val interruption = if (limits.interruptible) AtomicInt(INTERRUPT_IDLE) else null
+
+    /**
+     * Requests that the current guest invocation stop at its next interpreter checkpoint.
+     * Safe to call from a watchdog thread; no other store operations are thread-safe.
+     *
+     * Returns true if this call recorded a request, false when the store is idle, interruption is
+     * disabled, or a request is already pending. A request never queues up for a later invocation.
+     * A guest that reaches a checkpoint traps with [TrapKind.Interrupted]. Blocking host functions
+     * are not interrupted in place. Stop or join the per-call watchdog before a new invocation.
+     */
+    public fun interrupt(): Boolean =
+        interruption?.compareAndSet(INTERRUPT_RUNNING, INTERRUPT_REQUESTED) == true
+
+    internal fun checkInterruption() {
+        if (interruption?.load() == INTERRUPT_REQUESTED) throw Trap(TrapKind.Interrupted)
+    }
 
     internal val functions = ArrayList<FunctionInstance>()
     internal val externs = ArrayList<Any?>()
@@ -184,11 +209,14 @@ public class Store(
                 ) {
                     throw Trap(TrapKind.CallStackExhausted, "too many nested invocations")
                 }
+                val outermost = nesting == 0
+                if (outermost) interruption?.store(INTERRUPT_RUNNING)
                 nesting++
                 try {
                     function.native?.call(arguments) ?: Interpreter(this).run(function, arguments)
                 } finally {
                     nesting--
+                    if (outermost) interruption?.store(INTERRUPT_IDLE)
                 }
             }
         }
@@ -379,10 +407,12 @@ public class GlobalInstance internal constructor(
  * [TrapKind.ResourceLimit], and `memory.grow` past it returns -1. A cap below one page still lets
  * a one-page memory exist with only that many bytes, as wasm3 does for small devices; accesses
  * past them trap. [gas] turns on metering with that much gas: every Wasm instruction costs one.
+ * [interruptible] enables cross-thread [Store.interrupt] requests independently of gas.
  */
 public class StoreLimits(
     public val maxMemoryBytes: Long? = null,
     public val gas: Long? = null,
+    public val interruptible: Boolean = false,
 ) {
     init {
         require(maxMemoryBytes == null || maxMemoryBytes >= 0) { "maxMemoryBytes must be zero or more" }
