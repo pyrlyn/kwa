@@ -1,16 +1,15 @@
+# Called by ci.yml after the Linux tests.
 name: SonarQube Cloud
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        # Pull requests from forks and Dependabot do not get it; the job skips them.
+        required: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: sonar-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   sonar:
