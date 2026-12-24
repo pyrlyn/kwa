@@ -244,11 +244,15 @@ status for bad input and wrong usage:
 mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
-(interpreted and with `--aot`) and the WASI tests on Linux x86_64 first, then — only if that job
-is green — the same suite on macOS arm64, in parallel with a Windows job that only installs the
-mise toolchain and syntax-checks the Python runners. Every pull request and every push to `main`
-starts this workflow.
+CI (`.github/workflows/ci.yml`) syntax-checks the Python runners (`mise run check-scripts`), then
+runs the unit tests, the smoke test, the official core tests (interpreted and with `--aot`) and the
+WASI tests on Linux x86_64, then — only if that job is green — the same suite on macOS arm64, in
+parallel with SonarQube Cloud and a Windows job that only installs the mise toolchain and
+syntax-checks the Python runners. A failed job stops the rest.
+
+Every push to `main` starts this workflow. A pull request starts it once, when it is opened,
+reopened or marked ready for review; drafts and later pushes start nothing. Comment `/ci` or
+`run ci` on the pull request to run it for the last commit; this needs write access.
 
 ### WASI tests
 
