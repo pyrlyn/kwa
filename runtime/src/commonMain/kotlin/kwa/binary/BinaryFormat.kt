@@ -9,8 +9,8 @@ internal const val VERSION: UInt = 1u
 
 /**
  * Section ids. The entries are declared in the order the sections must appear in a module, which
- * differs from the id order: the data count section (id 12) sits between element and code. The
- * decoder compares ordinals to enforce that order, so do not reorder the entries.
+ * differs from the id order: tags (id 13) sit between memory and global, and data count (id 12)
+ * sits between element and code. The decoder compares ordinals to enforce that order.
  */
 internal enum class SectionId(
     val id: Int,
@@ -21,6 +21,7 @@ internal enum class SectionId(
     Function(3),
     Table(4),
     Memory(5),
+    Tag(13),
     Global(6),
     Export(7),
     Start(8),
@@ -43,6 +44,7 @@ internal const val TYPE_V128 = 0x7B
 internal const val TYPE_FUNCREF = 0x70
 internal const val TYPE_EXTERNREF = 0x6F
 internal const val TYPE_FORM_FUNCTION = 0x60
+internal const val TAG_ATTRIBUTE_EXCEPTION = 0x00
 
 internal const val LIMITS_MIN_ONLY = 0x00
 internal const val LIMITS_MIN_AND_MAX = 0x01

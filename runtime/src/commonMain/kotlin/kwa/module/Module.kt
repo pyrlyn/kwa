@@ -86,7 +86,7 @@ public class CustomSection(
 )
 
 /**
- * A decoded module: the content of every section, in the order the binary format defines.
+ * A decoded module: the contents of its binary sections.
  * Decoding checks the shape of the binary only, so an index may point outside its index space
  * until the module has been validated.
  */
@@ -105,6 +105,8 @@ public class Module(
     public val code: List<FunctionBody>,
     public val data: List<DataSegment>,
     public val customSections: List<CustomSection>,
+    /** The module's locally declared exception tags, in declaration order. */
+    public val tags: List<TagType> = emptyList(),
 ) {
     // An index space lists the imports of a kind first, then the module's own definitions.
 

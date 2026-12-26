@@ -21,6 +21,14 @@ public data class FunctionType(
     val results: List<ValueType>,
 )
 
+/**
+ * A declared exception tag's type use. During validation [typeIndex] must name a function type
+ * with no results; that function's parameters describe the exception payload.
+ */
+public data class TagType(
+    val typeIndex: UInt,
+)
+
 /** Size bounds of a table (in elements) or a memory (in 64 KiB pages). */
 public data class Limits(
     val min: UInt,

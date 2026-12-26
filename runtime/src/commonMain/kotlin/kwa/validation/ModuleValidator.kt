@@ -48,6 +48,7 @@ private class ModuleValidator(
         if (module.memorySpace.size > 1) {
             fail(ValidationError.MultipleMemories, "module", "multiple memories: ${module.memorySpace.size}")
         }
+        checkTags()
         module.globals.forEachIndexed { index, global ->
             checkConstExpression(global.init, global.type.valueType, "global $index")
         }
@@ -93,6 +94,16 @@ private class ModuleValidator(
         index: UInt,
         where: String,
     ): FunctionType = module.types.at(index) ?: fail(ValidationError.UnknownType, where, "unknown type $index")
+
+    private fun checkTags() {
+        module.tags.forEachIndexed { index, tag ->
+            val where = "tag $index"
+            val type = checkTypeIndex(tag.typeIndex, where)
+            if (type.results.isNotEmpty()) {
+                fail(ValidationError.InvalidTagType, where, "invalid exception type: non-empty tag result type")
+            }
+        }
+    }
 
     private fun checkFunctions() {
         if (module.functions.size != module.code.size) {
