@@ -272,8 +272,11 @@ internal const val OP_I64_STORE_IMM = OP_I32_STORE_IMM + 1
 /** `amount`: charges gas for the straight-line code that follows; only in metered code (decision 0005). */
 internal const val OP_GAS = OP_I64_STORE_IMM + 1
 
+/** Traps when the host has requested an interruption; only in the code of an interruptible store. */
+internal const val OP_INTERRUPT = OP_GAS + 1
+
 /** One past the last opcode. */
-internal const val OPCODE_COUNT = OP_GAS + 1
+internal const val OPCODE_COUNT = OP_INTERRUPT + 1
 
 /** The comparison that holds for `(b, a)` exactly when comparison `c` holds for `(a, b)`. */
 internal val SWAPPED_COMPARISON: IntArray =
@@ -344,7 +347,7 @@ private val COMPARISON_NAMES = listOf("eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u"
 /** How many operands follow [op] in the code; [OP_BR_TABLE] has a variable count and is not covered. */
 internal fun operandCount(op: Int): Int =
     when (op) {
-        OP_UNREACHABLE, OP_RETURN -> 0
+        OP_UNREACHABLE, OP_RETURN, OP_INTERRUPT -> 0
         OP_BR, OP_RETURN_ONE, OP_REF_NULL, OP_ELEM_DROP, OP_MEMORY_SIZE, OP_DATA_DROP, OP_GAS -> 1
         OP_BR_NEZ, OP_BR_EQZ, OP_BR_I64_NEZ, OP_BR_I64_EQZ, OP_RETURN_MANY, OP_CALL, OP_MOVE, OP_CONST,
         OP_GLOBAL_GET, OP_GLOBAL_SET, OP_REF_IS_NULL, OP_REF_FUNC, OP_TABLE_SIZE, OP_MEMORY_GROW,
@@ -426,6 +429,7 @@ internal fun opcodeName(op: Int): String =
         OP_I32_STORE_IMM -> "i32.store_imm"
         OP_I64_STORE_IMM -> "i64.store_imm"
         OP_GAS -> "gas"
+        OP_INTERRUPT -> "interrupt"
         else -> "unknown($op)"
     }
 

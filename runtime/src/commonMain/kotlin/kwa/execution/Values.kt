@@ -104,6 +104,10 @@ public enum class TrapKind(
 
     /** A host function threw something other than a [Trap]. */
     HostFunction("host function failed"),
+
+    // Append new kinds: the AOT artifact ABI encodes the existing ordinals.
+    /** The host requested cancellation at an interpreter checkpoint. */
+    Interrupted("interrupted"),
 }
 
 /**

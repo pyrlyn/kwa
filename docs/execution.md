@@ -50,9 +50,10 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 
 | Type | Role |
 | --- | --- |
-| `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Not thread-safe. |
+| `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Only `interrupt()` is thread-safe. |
 | `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
 | `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
+| `Store(StoreLimits(interruptible = true))` | Allows a watchdog to request cancellation with `store.interrupt()`, without turning on gas. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
 | `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [[aot]]. |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
@@ -68,6 +69,22 @@ other exception becomes a trap of kind `HostFunction` with the exception as its 
 usable, with whatever the guest wrote before it.
 
 `instantiate` expects a module that passed `validateModule`; it does not validate again.
+
+### Host deadlines
+
+Keep store ownership on one thread. A watchdog may call `store.interrupt()` on an explicitly
+interruptible store. A recorded request remains in force across nested guest calls until the
+outer call exits. The next interpreter checkpoint throws `TrapKind.Interrupted`; the store can
+be used again. An idle store ignores requests instead of queuing them. Stop or join the watchdog
+before starting another call, since a late watchdog would otherwise target whichever guest call
+is active when it runs.
+
+Interruption is cooperative: the interpreter checks at the entry of every function, at every loop
+header and when a host function returns, not inside host callbacks or within a single bulk operation.
+A guest that reaches none of these before it returns completes normally. It is not a hard deadline,
+does not roll back writes, and does not pause a blocked system call. Precompiled code is rejected for an
+interruptible store because native code does not check these flags. The default store does not
+accept interruption requests. Test the native hand-off with `mise run check` on Linux or macOS.
 
 ## How it works
 
@@ -129,6 +146,9 @@ usable, with whatever the guest wrote before it.
    start of every straight-line run of code: the function entry, every loop header, every label a
    branch reaches, and the fall-through after every conditional branch. `n` is the number of Wasm
    instructions in the run. Unmetered stores get code without `gas`, so they do not pay for it.
+9. **Interruption.** In an interruptible store, functions are compiled with an `interrupt` instruction
+   at the function entry and at every loop header, after the `gas` there if any: every execution that
+   does not end passes one of them again and again. It costs no gas. Other stores get code without it.
 
 Linear memory is one `ByteArray`; every access computes the effective address as an unsigned
 33-bit sum of the address register and the constant offset and checks it against the current size.
@@ -177,7 +197,8 @@ try {
   the specification allows. A cap below one page (64 KiB) still lets a one-page memory exist, with
   only that many bytes, as wasm3 does for small devices: `memory.size` reports one page, an access
   past the cap traps with `out of bounds memory access`, and the memory cannot grow.
-- Both default to no limit. Without gas, a guest that loops forever runs forever.
+- Both default to no limit. Without gas, a guest that loops forever runs until the host interrupts
+  it ([[#Host deadlines|Host deadlines]]), or forever.
 
 ## Tests
 
@@ -192,7 +213,9 @@ try {
   every constant operand form against the generic operators, with the constant on either side,
   32-bit and too-large `i64` constants and masked shift amounts. `LimitsTest` pins the gas charge
   of straight code, loops and fused compare-and-branch, the `out of gas` trap and refill, that
-  metered and unmetered code compute the same, and the memory cap, including a sub-page memory.
+  metered and unmetered code compute the same, where an interruptible store gets its checkpoints, and
+  the memory cap, including a sub-page memory. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
+  interrupts a loop without calls and a call blocked in the host.
   CLI tests for `run` (with `--gas` and `--max-memory`) and `script` are in
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
@@ -288,9 +311,9 @@ comparison, is in [[aot#Speed|aot.md]].
 Other limits:
 
 - SIMD (`v128`) is not supported (task T11); such modules do not get past the decoder.
-- Gas counts Wasm instructions, not time; there is no wall-clock or epoch interruption yet, and no
-  cap on tables (task T16).
-- One thread. A `Store` must not be used from two threads at once.
+- Gas counts Wasm instructions, not time. A time limit needs a watchdog thread of the embedder
+  ([[#Host deadlines|Host deadlines]]); there is no built-in deadline and no cap on tables (task T16).
+- One thread. A `Store` must not be used from two threads at once, except for `interrupt()`.
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).
 - Speed: see [[#Speed|Speed]]. Dispatch is still one `when` over the opcode (Kotlin/Native has no

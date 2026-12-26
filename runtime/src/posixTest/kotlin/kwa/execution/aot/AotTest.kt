@@ -356,6 +356,18 @@ class AotTest {
     }
 
     @Test
+    fun anInterruptibleStoreRefusesNativeCode() {
+        val code = loadArtifact(ARTIFACT.bytes)
+        val store = Store(StoreLimits(interruptible = true))
+        val imports = hostImports(store)
+        val failure = assertFailsWith<IllegalArgumentException> { store.instantiate(code.module, imports, code) }
+        assertEquals(
+            "native code has no interrupt checkpoints; an interruptible store runs modules in the interpreter",
+            failure.message,
+        )
+    }
+
+    @Test
     fun unsupportedFunctionsStayInTheInterpreter() {
         val module = decodeModule(AOT_MODULE)
         val imported = module.imports.size
