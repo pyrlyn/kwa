@@ -73,12 +73,14 @@ public class Store(
      *
      * Returns true if this call recorded a request, false when the store is idle, interruption is
      * disabled, or a request is already pending. A request never queues up for a later invocation.
-     * A guest that reaches a checkpoint traps with [TrapKind.Interrupted]. Blocking host functions
-     * are not interrupted in place. Stop or join the per-call watchdog before a new invocation.
+     * A guest that reaches a checkpoint traps with [TrapKind.Interrupted]: the entry of a function,
+     * the header of a loop, and the return of a host function. Blocking host functions are not
+     * interrupted in place. Stop or join the per-call watchdog before a new invocation.
      */
     public fun interrupt(): Boolean =
         interruption?.compareAndSet(INTERRUPT_RUNNING, INTERRUPT_REQUESTED) == true
 
+    /** A checkpoint: traps when [interrupt] has recorded a request for the running invocation. */
     internal fun checkInterruption() {
         if (interruption?.load() == INTERRUPT_REQUESTED) throw Trap(TrapKind.Interrupted)
     }

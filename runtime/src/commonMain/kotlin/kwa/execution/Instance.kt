@@ -37,7 +37,12 @@ internal class WasmFunction(
      * rather than `lazy`: it is read on every call, and the store is single-threaded anyway.
      */
     val code: CompiledFunction
-        get() = compiled ?: compileFunction(instance.module, type, body, instance.store.metered).also { compiled = it }
+        get() = compiled ?: compile().also { compiled = it }
+
+    private fun compile(): CompiledFunction {
+        val store = instance.store
+        return compileFunction(instance.module, type, body, store.metered, store.limits.interruptible)
+    }
 
     /** The function's native code, when the instance was made from an AOT artifact that covers it. */
     var native: NativeFunction? = null

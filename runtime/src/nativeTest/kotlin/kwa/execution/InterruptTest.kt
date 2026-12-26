@@ -3,10 +3,19 @@
 package kwa.execution
 
 import kwa.execution.aot.trapCode
+import kwa.module.BlockType
 import kwa.module.FunctionType
 import kwa.module.Import
 import kwa.module.ImportDescriptor
+import kwa.module.Instruction.BrIf
 import kwa.module.Instruction.Call
+import kwa.module.Instruction.End
+import kwa.module.Instruction.I32Const
+import kwa.module.Instruction.LocalGet
+import kwa.module.Instruction.LocalTee
+import kwa.module.Instruction.Loop
+import kwa.module.NumericOp
+import kwa.validation.I32
 import kwa.validation.testModule
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.native.concurrent.TransferMode
@@ -21,6 +30,22 @@ import kotlin.time.TimeSource
 
 private val WATCHDOG_TEST_TIMEOUT = 5.seconds
 private const val POLL_MICROSECONDS = 1_000L
+
+/** Long enough for the watchdog to start, and bounded: a missing checkpoint fails the test instead of hanging it. */
+private const val MANY_ITERATIONS = 100_000_000
+
+/** Counts parameter 0 down to zero and calls nothing. */
+private val LONG_LOOP =
+    mainFunction(
+        Loop(BlockType.Empty),
+        LocalGet(0u),
+        I32Const(1),
+        numeric(NumericOp.I32Sub),
+        LocalTee(0u),
+        BrIf(0u),
+        End,
+        parameters = listOf(I32),
+    )
 
 class InterruptTest {
     @Test
@@ -54,6 +79,29 @@ class InterruptTest {
             assertNull(store.gas)
             assertFalse(store.interrupt())
             assertEquals(emptyList(), instance.invoke(MAIN))
+        } finally {
+            watchdog.requestTermination().result
+        }
+    }
+
+    @Test
+    fun watchdogInterruptsALoopThatCallsNothing() {
+        val store = Store(StoreLimits(interruptible = true))
+        val instance = instantiateValid(LONG_LOOP, store)
+        val watchdog = Worker.start()
+        try {
+            val result = watchdog.execute(TransferMode.SAFE, { store }) { target ->
+                val stop = TimeSource.Monotonic.markNow() + WATCHDOG_TEST_TIMEOUT
+                var recorded = target.interrupt()
+                while (!recorded && stop.hasNotPassedNow()) {
+                    Worker.current.park(POLL_MICROSECONDS, false)
+                    recorded = target.interrupt()
+                }
+                recorded
+            }
+            assertTrap(TrapKind.Interrupted) { instance.invoke(MAIN, listOf(i32(MANY_ITERATIONS))) }
+            assertTrue(result.result)
+            assertEquals(emptyList(), instance.invoke(MAIN, listOf(i32(1))))
         } finally {
             watchdog.requestTermination().result
         }
