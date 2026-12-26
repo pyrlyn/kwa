@@ -167,7 +167,7 @@ internal class WasiCalls(
 
     private fun close(fd: Int) {
         val descriptor = table.remove(fd) ?: throw WasiException(Errno.BadFd, "descriptor $fd")
-        if (descriptor is FileDescriptor) descriptor.file.close()
+        descriptor.release()
     }
 
     private fun renumber(
@@ -630,12 +630,14 @@ internal class WasiCalls(
                 existing?.type == FileType.Directory -> {
                     if (create && exclusive) throw WasiException(Errno.Exists, path)
                     if (writable || truncate) throw WasiException(Errno.IsDirectory, path)
+                    val owned = (fileSystem as? RetainableDirectory)?.openDirectory(resolved.components)
                     DirectoryDescriptor(
-                        fileSystem,
-                        resolved.components,
+                        owned ?: fileSystem,
+                        if (owned == null) resolved.components else emptyList(),
                         null,
                         DIRECTORY_RIGHTS and directory.rightsInheriting,
                         directory.rightsInheriting,
+                        owned,
                     )
                 }
 

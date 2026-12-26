@@ -37,7 +37,9 @@ command-line tool, `kwa`.
   tests outside `simd/` (interpreted and compiled ahead of time), the official WASI preview 1
   tests and a guest program compared with wasmtime. See [[usage#Tests|tests]].
 
-CLI and external WASI host services: Apple Silicon macOS and x86_64 Linux. Windows x64 (MinGW) targets the embeddable interpreter with common WASI, without the CLI, native WASI services or AOT.
+The CLI, AOT and all WASI host services run on Apple Silicon macOS and x86_64 Linux. On Windows x64
+(MinGW) only the embeddable interpreter runs, with common WASI, the in-memory file system, and host
+clocks and randomness; the CLI, host files and streams, and AOT are not available there.
 
 ## What is planned
 

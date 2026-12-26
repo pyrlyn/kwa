@@ -20,6 +20,7 @@ import kwa.module.LocalGroup
 import kwa.module.MemoryType
 import kwa.module.Module
 import kwa.module.TableType
+import kwa.module.TagType
 import kwa.module.ValueType
 
 /**
@@ -39,6 +40,7 @@ private class ModuleDecoder(
     private var functions: List<UInt> = emptyList()
     private var tables: List<TableType> = emptyList()
     private var memories: List<MemoryType> = emptyList()
+    private var tags: List<TagType> = emptyList()
     private var globals: List<Global> = emptyList()
     private var exports: List<Export> = emptyList()
     private var start: UInt? = null
@@ -91,6 +93,7 @@ private class ModuleDecoder(
             code = code,
             data = data,
             customSections = customSections,
+            tags = tags,
         )
     }
 
@@ -118,6 +121,7 @@ private class ModuleDecoder(
             SectionId.Function -> functions = section.readVector("functions") { readU32() }
             SectionId.Table -> tables = section.readVector("tables") { readTableType() }
             SectionId.Memory -> memories = section.readVector("memories") { MemoryType(readLimits()) }
+            SectionId.Tag -> tags = section.readVector("tags") { readTagType() }
             SectionId.Global ->
                 globals = section.readVector("globals") { Global(readGlobalType(), readConstExpression()) }
             SectionId.Export ->
@@ -186,6 +190,15 @@ internal fun ByteReader.readReferenceType(): ValueType {
         fail(DecodeError.InvalidReferenceType, "malformed reference type ${hex(code)}", at)
     }
     return type
+}
+
+private fun ByteReader.readTagType(): TagType {
+    val at = offset
+    val attribute = readByte()
+    if (attribute != TAG_ATTRIBUTE_EXCEPTION) {
+        fail(DecodeError.InvalidTagAttribute, "invalid tag attributes: ${hex(attribute)}", at)
+    }
+    return TagType(readU32())
 }
 
 private fun ByteReader.readFunctionType(): FunctionType {

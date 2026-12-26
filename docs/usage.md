@@ -51,7 +51,6 @@ run it. Windows 10 or later exposes `kwa.wasi.HostClock` and `HostRandom` to emb
 The CLI, native AOT, WASI host filesystem and standard streams are not supported on Windows.
 The remaining host support is tracked in [issue #16](https://github.com/pyrlyn/kwa/issues/16).
 
-
 The executable is written to `cli/build/bin/<target>/releaseExecutable/kwa.kexe`, where `<target>`
 is `macosArm64` or `linuxX64`. `.kexe` is the suffix Kotlin/Native gives every executable; the file
 is an ordinary native binary and can be renamed or copied anywhere.
@@ -254,12 +253,17 @@ status for bad input and wrong usage:
 mise run smoke -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, the smoke test, the official core tests
-(interpreted and with `--aot`) and the WASI tests on Linux x86_64 first, then — only if that job
-is green — the same suite on macOS arm64. In parallel, Windows installs the same mise tools,
-syntax-checks the Python runners and runs `:runtime:mingwX64Test` on its native host. The Windows
-job removes old reports first, and rejects missing, empty, skipped or failing test results; it
-does not build or run the CLI. Every pull request and every push to `main` starts this workflow.
+CI (`.github/workflows/ci.yml`) syntax-checks the Python runners (`mise run check-scripts`), then
+runs the unit tests, the smoke test, the official core tests (interpreted and with `--aot`) and the
+WASI tests on Linux x86_64, then — only if that job is green — the same suite on macOS arm64, in
+parallel with SonarQube Cloud and Windows. The Windows job installs the same mise tools,
+syntax-checks the Python runners and runs `:runtime:mingwX64Test` on its native host. It removes
+old reports first, and rejects missing, empty, skipped or failing test results; it does not build or
+run the CLI. A failed job stops the rest.
+
+Every push to `main` starts this workflow. A pull request starts it once, when it is opened,
+reopened or marked ready for review; drafts and later pushes start nothing. Comment `/ci` or
+`run ci` on the pull request to run it for the last commit; this needs write access.
 
 ### WASI tests
 

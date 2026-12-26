@@ -72,8 +72,8 @@ and
 Ahead-of-time compilation. Entry points in `Aot.kt`: `compileArtifact(wasm, options)`,
 `loadArtifact(artifact, options)`, `hostTargetTriple()` and `readArtifactHeader(artifact)`, with
 `AotOptions`, `CompiledArtifact`, `ArtifactHeader` and `AotException`. The first three are
-`expect` functions backed by POSIX in `posixMain`. Windows reports that AOT is unsupported. The file-by-file table is in
-[[aot#How it works|aot.md]]. Depends on `kwa.module`, `kwa.binary`, `kwa.validation`,
+`expect` functions backed by POSIX in `posixMain`; on Windows they report that AOT is unsupported.
+The file-by-file table is in [[aot#How it works|aot.md]]. Depends on `kwa.module`, `kwa.binary`, `kwa.validation`,
 `kwa.execution` and, at compile time only, an external clang.
 
 ### kwa.wasi

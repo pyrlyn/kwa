@@ -72,9 +72,9 @@ the operating system) and `runtime/src/posixMain/kotlin/kwa/execution/aot/` (cla
 | `Artifact.kt` | The artifact format: encoding, decoding and the checks of the header. |
 | `Sha256.kt` | SHA-256 for the module hash (no library dependency). |
 | `Aot.kt` | The public API: `compileArtifact`, `loadArtifact`, `AotOptions`, `CompiledArtifact`. |
-| `nativeMain/.../AotNative.kt` | The native side of the API: running clang, loading and caching the library, binding entry points. |
-| `nativeMain/.../NativeBinding.kt` | One instance's context, the calls into native code and the callbacks out of it. |
-| `nativeMain/.../Posix.kt` | Scratch files, reading and writing files, running a program. |
+| `posixMain/.../AotNative.kt` | The native side of the API: running clang, loading and caching the library, binding entry points. |
+| `posixMain/.../NativeBinding.kt` | One instance's context, the calls into native code and the callbacks out of it. |
+| `posixMain/.../Posix.kt` | Scratch files, reading and writing files, running a program. |
 | `execution/Precompiled.kt` | `PrecompiledCode`, what `instantiate` takes, and `NativeFunction`. |
 
 ### Lowering
