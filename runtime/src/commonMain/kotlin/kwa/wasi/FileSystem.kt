@@ -101,6 +101,18 @@ public interface WasiFileSystem {
     )
 }
 
+/**
+ * Optional backend hook for a stable guest directory descriptor. Returned paths are scoped to the
+ * opened directory and the child owns its independent lifetime, not a reference to its parent's path.
+ * A preopen containing this type is borrowed; only the result of [openDirectory] is guest-owned.
+ */
+internal interface RetainableDirectory : WasiFileSystem {
+    /** Opens an existing directory without following a link in the final component. */
+    fun openDirectory(path: List<String>): OwnedDirectory
+}
+
+internal interface OwnedDirectory : RetainableDirectory, AutoCloseable
+
 /** An open regular file. Positions are byte offsets; the WASI layer keeps the descriptor's offset. */
 public interface WasiFile {
     /** Reads up to [length] bytes at [position] into [buffer] at [offset]; returns how many were read, 0 at the end. */

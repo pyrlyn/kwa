@@ -202,3 +202,17 @@ Running preview 1 modules inside a component (the `wasi_snapshot_preview1` adapt
 KWA runs preview 1 modules directly. This plan belongs to task T20 (Component Model and WIT,
 [roadmap](../roadmap.md)); `wasi:http` and `kwa serve` may become a task of their own when T20 is
 split.
+
+### Descriptor lifetime for embedders
+
+Close a `Wasi` instance after the final guest call (for example, use `Wasi(config).use { … }`).
+This releases any still-open guest files and owned directory descriptors; it does not close streams
+or preopens supplied by the host. Closing is idempotent and the instance cannot be used again.
+`start` and `initialize` do not close the instance, so the embedder can still inspect or use it
+until it explicitly closes it.
+
+An internal optional directory-provider hook lets an opened directory own an independently scoped
+view. A guest close releases that view; renumbering transfers it without reopening its name, and
+releases any displaced descriptor. The owned view sees itself as its root, including the synthetic
+parent entry in a directory listing. The existing POSIX and in-memory providers still use their
+existing path-based behavior. This does not add a Windows filesystem provider.
