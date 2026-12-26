@@ -149,6 +149,8 @@ A new rule, or a bug fix, comes with a unit test that fails without it.
   does not keep offsets.
 - SIMD is not supported. The `v128` value type is accepted in types, but every vector instruction is
   rejected by the decoder, so no function can do anything with such a value. SIMD is task T11.
-- Features outside WebAssembly 2.0 (threads, 64-bit memories, multiple memories, tail calls,
-  exception handling, GC) are rejected. The README [roadmap](../README.md#phased-roadmap) schedules
-  them.
+- A local exception tag declaration must name an existing function type with no results. Its
+  parameters may be any already-supported value type. This does not validate or execute exception
+  handling instructions, or support tag imports/exports.
+- Threads, 64-bit memories, multiple memories, tail calls and GC remain unsupported. The README
+  [roadmap](../README.md#phased-roadmap) schedules them.

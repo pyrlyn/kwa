@@ -48,6 +48,9 @@ public enum class ValidationError {
 
     /** The module is valid, but beyond a limit of this implementation. */
     ImplementationLimit,
+
+    /** The function type used by an exception tag has results. */
+    InvalidTagType,
 }
 
 /** A module that is well formed but not valid. The message says where the broken rule was found. */

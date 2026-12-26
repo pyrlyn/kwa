@@ -45,7 +45,8 @@ project enables.
 
 ## What is decoded
 
-The module structure of WebAssembly 2.0, and its instructions without the vector (SIMD) ones:
+The module structure of WebAssembly 2.0 plus local exception tag declarations, and the WebAssembly
+2.0 instructions without the vector (SIMD) ones:
 
 | Section | Result in `Module` |
 | --- | --- |
@@ -54,6 +55,7 @@ The module structure of WebAssembly 2.0, and its instructions without the vector
 | Function | `functions`: the type index of each defined function |
 | Table | `tables`: `funcref` or `externref`, with limits |
 | Memory | `memories`: limits in 64 KiB pages |
+| Tag (13) | `tags`: local exception declarations, each with a zero attribute and a function type index |
 | Global | `globals`: type, mutability and the initializer expression |
 | Export | `exports`: name, kind and index |
 | Start | `start`: the function index, or `null` |
@@ -96,9 +98,12 @@ multi-value block types, bulk memory and reference types (`0xFC 8`–`17`, `ref.
 - **Vector instructions.** The `v128` value type is decoded, but every instruction with the `0xFD`
   prefix is reported as `InvalidOpcode`. SIMD is task T11.
 - **Custom sections.** They are kept but not interpreted, including the `name` section.
-- **Newer features.** Anything outside WebAssembly 2.0 is reported as malformed: shared memories
-  (threads), 64-bit memories and tables, the tag section (exception handling), and the type forms and
-  reference types of the GC proposal. The README [roadmap](../README.md#phased-roadmap) schedules them.
+- **Exception declarations only.** The tag section appears after memory and before global. This
+  frontend step records local declarations; tag imports and exports, `try_table`, `throw`,
+  `throw_ref`, `exnref` and execution are not implemented.
+- **Other newer features.** Shared memories (threads), 64-bit memories and tables, and the type
+  forms and reference types of the GC proposal remain unsupported. The README
+  [roadmap](../README.md#phased-roadmap) schedules them.
 
 ## Malformed input
 
