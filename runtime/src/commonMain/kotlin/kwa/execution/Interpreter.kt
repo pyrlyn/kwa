@@ -145,6 +145,8 @@ internal class Interpreter(
             is HostFunction -> {
                 val arguments = stack.copyOfRange(base, base + callee.type.parameters.size)
                 store.callHost(callee, arguments).copyInto(stack, base)
+                // The host may have blocked past the embedder's deadline.
+                store.checkInterruption()
                 returnPc
             }
         }
@@ -524,8 +526,8 @@ internal class Interpreter(
     }
 
     /**
-     * The comparisons, the other compare-and-branch forms, the other constant operand forms and
-     * [tableOrMemory]; returns the next pc.
+     * The comparisons, the other compare-and-branch forms, the other constant operand forms, the
+     * interruption checkpoint and [tableOrMemory]; returns the next pc.
      */
     private fun other(
         op: Int,
@@ -634,6 +636,11 @@ internal class Interpreter(
                 val at = address(regs[fp + code[pc + 1]], code[pc + 3], Long.SIZE_BYTES, memory)
                 writeLittleEndian(memory.bytes, at, Long.SIZE_BYTES, code[pc + 2].toLong())
                 pc + 4
+            }
+
+            OP_INTERRUPT -> {
+                store.checkInterruption()
+                pc + 1
             }
 
             else -> {
