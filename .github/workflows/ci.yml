@@ -150,6 +150,20 @@ jobs:
       - name: Syntax-check the Python test runners
         shell: bash
         run: mise run check-scripts
+      - name: Run native Windows runtime tests
+        shell: pwsh
+        run: |
+          $results = 'runtime/build/test-results/mingwX64Test'
+          if (Test-Path -LiteralPath $results) {
+            Remove-Item -LiteralPath $results -Recurse -Force -ErrorAction Stop
+          }
+          mise exec -- cmd.exe /d /c gradlew.bat :runtime:mingwX64Test --console=plain --rerun-tasks --no-build-cache
+      - name: Verify native Windows runtime test results
+        shell: pwsh
+        run: |
+          mise exec -- python3 -m unittest discover -s scripts -p test_check_mingw_reports.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mise exec -- python3 scripts/check_mingw_reports.py runtime/build/test-results/mingwX64Test
       - if: failure()
         uses: pyrlyn/ci/.github/actions/stop-run@6ef9d2e4bb1b1e1bcd3b33fad962d0de7e29d106
   sonar:

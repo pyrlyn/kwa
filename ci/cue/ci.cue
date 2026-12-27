@@ -7,9 +7,8 @@ import (
 
 // KWA: build, unit tests, the CLI smoke test, the official core tests and the WASI tests.
 // Linux x86_64 is the gate. When it is green, macOS arm64 (the full suite), Windows x86_64 and
-// SonarQube Cloud (sonar.yml) run in parallel. Windows has no Kotlin/Native target in this repository, so
-// that job only checks that mise can install the pinned tools and that the Python runners
-// compile; it does not build or run kwa.
+// SonarQube Cloud (sonar.yml) run in parallel. Windows checks the pinned tools and the Python
+// runners and runs the MinGW runtime tests; it does not build the kwa CLI.
 //
 // Order: the syntax check of the Python test runners, then Linux, then the rest. A failed job stops
 // the rest.
@@ -187,6 +186,26 @@ workflows: ci: {
 				name:  "Syntax-check the Python test runners"
 				shell: "bash"
 				run:   "mise run check-scripts"
+			}, {
+				name:  "Run native Windows runtime tests"
+				shell: "pwsh"
+				run: """
+					$results = 'runtime/build/test-results/mingwX64Test'
+					if (Test-Path -LiteralPath $results) {
+					  Remove-Item -LiteralPath $results -Recurse -Force -ErrorAction Stop
+					}
+					mise exec -- cmd.exe /d /c gradlew.bat :runtime:mingwX64Test --console=plain --rerun-tasks --no-build-cache
+
+					"""
+			}, {
+				name:  "Verify native Windows runtime test results"
+				shell: "pwsh"
+				run: """
+					mise exec -- python3 -m unittest discover -s scripts -p test_check_mingw_reports.py
+					if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+					mise exec -- python3 scripts/check_mingw_reports.py runtime/build/test-results/mingwX64Test
+
+					"""
 			}, {
 				if:   "failure()"
 				uses: pipeline.#Uses.stopRun

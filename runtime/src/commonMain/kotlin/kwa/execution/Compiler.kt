@@ -51,9 +51,10 @@ internal fun compileFunction(
     type: FunctionType,
     body: FunctionBody,
     metered: Boolean = false,
+    interruptible: Boolean = false,
 ): CompiledFunction {
     if (exceedsFrame(type, body)) throw Trap(TrapKind.CallStackExhausted, "the value stack is full")
-    return FunctionCompiler(module, type, body, metered).compile()
+    return FunctionCompiler(module, type, body, metered, interruptible).compile()
 }
 
 /** Shift amounts use only their low 5 bits for i32. */
@@ -121,6 +122,8 @@ private class FunctionCompiler(
     private val body: FunctionBody,
     /** Whether to charge gas: then every straight-line run of code starts with `gas` (decision 0005). */
     private val metered: Boolean,
+    /** Whether to emit `interrupt` at the function entry and at every loop header. */
+    private val interruptible: Boolean,
 ) {
     private var code = IntArray(INITIAL_CODE_SIZE)
 
@@ -176,7 +179,7 @@ private class FunctionCompiler(
 
     fun compile(): CompiledFunction {
         frames += ControlFrame(FrameKind.FUNCTION, 0, 0, type.results.size, NONE)
-        startRun()
+        startCheckedRun()
         val instructions = body.instructions
         var index = 0
         while (index < instructions.size) {
@@ -263,6 +266,16 @@ private class FunctionCompiler(
         gasAt = size - 1
         gasCount = 0
         return gasAt - 1
+    }
+
+    /**
+     * Like [startRun], for the function entry and loop headers: every endless execution passes one
+     * of them again and again, so there an interruptible store checks for a request.
+     */
+    private fun startCheckedRun(): Int {
+        val start = startRun()
+        if (interruptible) emit(OP_INTERRUPT)
+        return start
     }
 
     /** Writes the open run's instruction count into its `gas`. */
@@ -587,7 +600,7 @@ private class FunctionCompiler(
             is Instruction.Loop -> {
                 val (parameters, results) = arity(instruction.type)
                 materializeAll()
-                frames += ControlFrame(FrameKind.LOOP, height - parameters, parameters, results, startRun())
+                frames += ControlFrame(FrameKind.LOOP, height - parameters, parameters, results, startCheckedRun())
             }
 
             is Instruction.If -> {

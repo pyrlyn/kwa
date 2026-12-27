@@ -109,14 +109,20 @@ private fun withMemory(
 
 private fun capped(bytes: Int): Store = Store(StoreLimits(maxMemoryBytes = bytes.toLong()))
 
-private fun names(
+private fun lines(
     module: Module,
-    metered: Boolean,
+    metered: Boolean = false,
+    interruptible: Boolean = false,
 ): List<String> {
     validateModule(module)
-    return disassemble(compileFunction(module, module.types[0], module.code[0], metered))
-        .map { it.substringAfter(": ").substringBefore(' ') }
+    return disassemble(compileFunction(module, module.types[0], module.code[0], metered, interruptible))
 }
+
+private fun names(
+    module: Module,
+    metered: Boolean = false,
+    interruptible: Boolean = false,
+): List<String> = lines(module, metered, interruptible).map { it.substringAfter(": ").substringBefore(' ') }
 
 class LimitsTest {
     @Test
@@ -191,6 +197,35 @@ class LimitsTest {
         val metered = names(COUNT_DOWN, metered = true)
         assertEquals("gas", metered.first())
         assertEquals(listOf("gas", "gas", "gas"), metered.filter { it == "gas" }, "entry, loop header, after br_if")
+    }
+
+    @Test
+    fun onlyInterruptibleCodeHasCheckpoints() {
+        assertFalse("interrupt" in names(COUNT_DOWN))
+        assertFalse("interrupt" in names(COUNT_DOWN, metered = true))
+        val checked = names(COUNT_DOWN, interruptible = true)
+        assertEquals(listOf("interrupt", "interrupt"), checked.take(2), "entry, loop header")
+        assertEquals(2, checked.count { it == "interrupt" })
+        val branch = lines(COUNT_DOWN, interruptible = true).single { "br_nez" in it }
+        assertEquals("1", branch.substringAfterLast(' '), "the loop branches back to its checkpoint")
+        val both = names(COUNT_DOWN, metered = true, interruptible = true)
+        assertEquals(listOf("gas", "interrupt", "gas", "interrupt"), both.take(4))
+    }
+
+    @Test
+    fun checkpointsChangeNeitherResultsNorGas() {
+        for (padding in 0..MAX_PADDING) {
+            val module = ifElseAfter(padding)
+            val expected = run(module)
+            val interruptible = Store(StoreLimits(interruptible = true))
+            assertEquals(expected, instantiateValid(module, interruptible).invoke(MAIN), "padding $padding")
+        }
+        val arguments = listOf(i32(MORE_ITERATIONS))
+        val plain = metered(PLENTY)
+        instantiateValid(COUNT_DOWN, plain).invoke(MAIN, arguments)
+        val both = Store(StoreLimits(gas = PLENTY, interruptible = true))
+        instantiateValid(COUNT_DOWN, both).invoke(MAIN, arguments)
+        assertEquals(plain.gas, both.gas)
     }
 
     @Test
