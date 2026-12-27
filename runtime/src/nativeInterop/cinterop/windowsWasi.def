@@ -1,0 +1,5 @@
+headers = windows_wasi.h
+headerFilter = windows_wasi.h
+package = kwa.windows.wasi
+compilerOpts = -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00
+linkerOpts = -lkernel32 -lbcrypt

@@ -1,4 +1,4 @@
-;; Fixture for the AOT tests (runtime/src/nativeTest/kotlin/kwa/execution/aot/AotTest.kt, which
+;; Fixture for the AOT tests (runtime/src/posixTest/kotlin/kwa/execution/aot/AotTest.kt, which
 ;; embeds the binary as hex) and for scripts/smoke.sh. Every export runs once in the interpreter
 ;; and once as native code, and the results must agree. Rebuild aot.wasm with:
 ;;   wasm-tools parse testdata/aot.wat -o testdata/aot.wasm

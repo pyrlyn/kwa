@@ -214,7 +214,7 @@ try {
   32-bit and too-large `i64` constants and masked shift amounts. `LimitsTest` pins the gas charge
   of straight code, loops and fused compare-and-branch, the `out of gas` trap and refill, that
   metered and unmetered code compute the same, where an interruptible store gets its checkpoints, and
-  the memory cap, including a sub-page memory. `InterruptTest` (native, as it needs a second thread)
+  the memory cap, including a sub-page memory. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
   interrupts a loop without calls and a call blocked in the host.
   CLI tests for `run` (with `--gas` and `--max-memory`) and `script` are in
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.

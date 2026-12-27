@@ -62,7 +62,7 @@ kwa run --allow-precompiled:  .cwasm ─ check header ─ decode module ─ dlop
 ```
 
 The code is in `runtime/src/commonMain/kotlin/kwa/execution/aot/` (everything that does not touch
-the operating system) and `runtime/src/nativeMain/kotlin/kwa/execution/aot/` (clang, files,
+the operating system) and `runtime/src/posixMain/kotlin/kwa/execution/aot/` (clang, files,
 `dlopen` and the calls into native code):
 
 | File | What it holds |
@@ -72,9 +72,9 @@ the operating system) and `runtime/src/nativeMain/kotlin/kwa/execution/aot/` (cl
 | `Artifact.kt` | The artifact format: encoding, decoding and the checks of the header. |
 | `Sha256.kt` | SHA-256 for the module hash (no library dependency). |
 | `Aot.kt` | The public API: `compileArtifact`, `loadArtifact`, `AotOptions`, `CompiledArtifact`. |
-| `nativeMain/.../AotNative.kt` | The native side of the API: running clang, loading and caching the library, binding entry points. |
-| `nativeMain/.../NativeBinding.kt` | One instance's context, the calls into native code and the callbacks out of it. |
-| `nativeMain/.../Posix.kt` | Scratch files, reading and writing files, running a program. |
+| `posixMain/.../AotNative.kt` | The native side of the API: running clang, loading and caching the library, binding entry points. |
+| `posixMain/.../NativeBinding.kt` | One instance's context, the calls into native code and the callbacks out of it. |
+| `posixMain/.../Posix.kt` | Scratch files, reading and writing files, running a program. |
 | `execution/Precompiled.kt` | `PrecompiledCode`, what `instantiate` takes, and `NativeFunction`. |
 
 ### Lowering
@@ -225,7 +225,7 @@ native code itself; only its own body is interpreted.
 
 ## Tests
 
-- `runtime/src/nativeTest/kotlin/kwa/execution/aot/AotTest.kt` compiles `testdata/aot.wat` (every
+- `runtime/src/posixTest/kotlin/kwa/execution/aot/AotTest.kt` compiles `testdata/aot.wat` (every
   supported construct, a host import, a fallback in each direction) with the local clang and checks
   that native code and the interpreter agree on every export, memory included, after a
   compile → save → load → run round trip; every trap kind; a host trap crossing native frames;
