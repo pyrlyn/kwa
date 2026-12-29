@@ -7,7 +7,7 @@ min_version = "2026.12.15"
 [tools]
 java = "temurin-21.0.13.1+2.0.LTS"
 python = "3.15.3"
-wasm-tools = "1.263.0"
+wasm-tools = "1.264.0"
 wasmtime = "50.0.5"
 
 [tasks.build-linux]
