@@ -8,7 +8,7 @@ min_version = "2026.12.15"
 java = "temurin-21.0.13.1+2.0.LTS"
 python = "3.15.3"
 wasm-tools = "1.264.0"
-wasmtime = "50.0.5"
+wasmtime = "52.0.0"
 
 [tasks.build-linux]
 description = "Unit tests and the release executable on Linux x86_64"
