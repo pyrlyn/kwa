@@ -1,3 +1,6 @@
+> [!WARNING]
+> **In development.** This project has no stable release yet.
+
 # KWA
 
 KWA is a WebAssembly runtime written in Kotlin and compiled to native binaries with [Kotlin/Native](https://kotlinlang.org/docs/native-overview.html). The host is an LLVM-backed, self-contained Kotlin program. The guest is a WebAssembly module — including modules produced by [Kotlin/Wasm](https://kotlinlang.org/docs/wasm-overview.html).
