@@ -38,7 +38,7 @@ workflows: ci: {
 				with: "persist-credentials": false
 			}, {
 				uses: shared.#Actions.mise.ref
-				with: version: "2026.11.14"
+				with: version: "2026.12.15"
 			}, {
 				name: "Syntax-check the Python test runners"
 				run:  "mise run check-scripts"
@@ -59,7 +59,7 @@ workflows: ci: {
 			}, {
 				// Installs the versions in mise.toml (JDK, Python, wasm-tools, wasmtime) and puts them on PATH.
 				uses: shared.#Actions.mise.ref
-				with: version: "2026.11.14"
+				with: version: "2026.12.15"
 			}, {
 				uses: shared.#Actions.cache.ref
 				with: {
@@ -119,7 +119,7 @@ workflows: ci: {
 				}
 			}, {
 				uses: shared.#Actions.mise.ref
-				with: version: "2026.11.14"
+				with: version: "2026.12.15"
 			}, {
 				uses: shared.#Actions.cache.ref
 				with: {
@@ -171,7 +171,7 @@ workflows: ci: {
 				uses: shared.#Actions.checkout.ref
 			}, {
 				uses: shared.#Actions.mise.ref
-				with: version: "2026.11.14"
+				with: version: "2026.12.15"
 			}, {
 				name:  "Show the pinned tools"
 				shell: "bash"
