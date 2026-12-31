@@ -29,7 +29,7 @@ public const val MAX_TABLE_ELEMENTS: Int = 10_000_000
 /** The specification bounds a table by a u32 size. */
 internal const val MAX_SPEC_TABLE_ELEMENTS: Long = 0xFFFF_FFFFL
 
-/** The slot value of a null reference, `ref.null func` or `ref.null extern`. */
+/** The slot value of a null reference: `ref.null func`, `ref.null extern` or `ref.null exn`. */
 internal const val NULL_REFERENCE: Long = -1L
 
 internal const val U32_MASK: Long = 0xFFFF_FFFFL
@@ -39,7 +39,7 @@ private const val INTERRUPT_RUNNING = 1
 private const val INTERRUPT_REQUESTED = 2
 
 /**
- * Everything a set of instances can share: function, table, memory and global instances. A
+ * Everything a set of instances can share: function, table, memory, global and tag instances. A
  * reference value is only meaningful inside the store that made it, so instances that link
  * against each other must live in one store. Only [interrupt] is safe to call from another thread.
  */
@@ -87,6 +87,10 @@ public class Store(
 
     internal val functions = ArrayList<FunctionInstance>()
     internal val externs = ArrayList<Any?>()
+    internal val exceptions = ExceptionHandles(this)
+
+    /** The interpreters at work, the outermost first: more than one while a host function calls back. */
+    internal val interpreters = ArrayList<Interpreter>()
 
     /** How many host calls are currently re-entering the engine, to bound host-to-guest recursion. */
     internal var nesting = 0
@@ -128,6 +132,32 @@ public class Store(
         value: Value,
     ): GlobalInstance = GlobalInstance(this, type, toSlot(value))
 
+    /** A tag that guests can import. What an exception with it carries is the parameters of [type]. */
+    public fun tag(type: FunctionType): TagInstance {
+        require(type.results.isEmpty()) { "a tag has no results" }
+        return TagInstance(this, type)
+    }
+
+    /** An exception with [tag] for a host function to throw into the guest, in a [GuestException]. */
+    public fun exception(
+        tag: TagInstance,
+        arguments: List<Value> = emptyList(),
+    ): ExceptionInstance {
+        require(tag.store === this) { "the tag belongs to another store" }
+        requireTypes(tag.type.parameters, arguments)
+        return newException(tag, LongArray(arguments.size) { toSlot(arguments[it]) }, 0)
+    }
+
+    private fun requireTypes(
+        parameters: List<ValueType>,
+        arguments: List<Value>,
+    ) {
+        require(arguments.size == parameters.size && arguments.indices.all { arguments[it].type == parameters[it] }) {
+            "expected arguments (${parameters.joinToString(" ") { it.text }}), " +
+                "got (${arguments.joinToString(" ") { it.type.text }})"
+        }
+    }
+
     /** The slot form of [value]. A reference must belong to this store. */
     internal fun toSlot(value: Value): Long =
         when (value) {
@@ -162,6 +192,13 @@ public class Store(
                     (externs.size - 1).toLong()
                 }
             }
+
+            is Value.ExnRef -> {
+                require(value.exception == null || value.exception.tag.store === this) {
+                    "an exception reference from another store"
+                }
+                exceptions.slotOf(value.exception)
+            }
         }
 
     internal fun fromSlot(
@@ -175,11 +212,13 @@ public class Store(
             ValueType.F64 -> Value.F64(slot)
             ValueType.FuncRef -> Value.FuncRef(if (slot == NULL_REFERENCE) null else functions[slot.toInt()])
             ValueType.ExternRef -> Value.ExternRef(if (slot == NULL_REFERENCE) null else externs[slot.toInt()])
+            ValueType.ExnRef -> Value.ExnRef(exceptions[slot])
             ValueType.V128 -> throw UnsupportedOperationException("v128 values are not supported")
         }
 
     /**
      * Calls [function] with [arguments] and returns its results. Throws [Trap] if the guest traps,
+     * [GuestException] if it throws an exception that no guest frame catches,
      * and [IllegalArgumentException] if the arguments do not match the function's parameters.
      */
     public fun invoke(
@@ -187,11 +226,7 @@ public class Store(
         arguments: List<Value>,
     ): List<Value> {
         require(function.store === this) { "the function belongs to another store" }
-        val parameters = function.type.parameters
-        require(arguments.size == parameters.size && arguments.indices.all { arguments[it].type == parameters[it] }) {
-            "expected arguments (${parameters.joinToString(" ") { it.text }}), " +
-                "got (${arguments.joinToString(" ") { it.type.text }})"
-        }
+        requireTypes(function.type.parameters, arguments)
         val results = call(function, LongArray(arguments.size) { toSlot(arguments[it]) })
         return function.type.results.mapIndexed { index, type -> fromSlot(type, results[index]) }
     }
@@ -249,6 +284,11 @@ public class Store(
                 throw trap
             } catch (exit: HostExit) {
                 throw exit
+            } catch (thrown: GuestException) {
+                if (thrown.exception.tag.store !== this) {
+                    throw Trap(TrapKind.HostFunction, "an exception from another store", thrown)
+                }
+                throw thrown
             } catch (failure: Exception) {
                 throw Trap(TrapKind.HostFunction, failure.message ?: failure::class.simpleName, failure)
             }
@@ -286,6 +326,10 @@ public class TableInstance internal constructor(
     public val elementType: ValueType = type.elementType
     public val max: Long? = type.limits.max?.toLong()
     internal var elements: LongArray = LongArray(0)
+
+    init {
+        if (elementType == ValueType.ExnRef) store.exceptions.tables += this
+    }
 
     public val size: Int get() = elements.size
 
@@ -393,6 +437,10 @@ public class GlobalInstance internal constructor(
     public val type: GlobalType,
     internal var slot: Long,
 ) : Extern {
+    init {
+        if (type.valueType == ValueType.ExnRef) store.exceptions.globals += this
+    }
+
     public var value: Value
         get() = store.fromSlot(type.valueType, slot)
         set(value) {

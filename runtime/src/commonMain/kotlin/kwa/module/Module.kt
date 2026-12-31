@@ -16,6 +16,10 @@ public sealed interface ImportDescriptor {
     public data class Global(
         val type: GlobalType,
     ) : ImportDescriptor
+
+    public data class Tag(
+        val type: TagType,
+    ) : ImportDescriptor
 }
 
 public data class Import(
@@ -105,7 +109,7 @@ public class Module(
     public val code: List<FunctionBody>,
     public val data: List<DataSegment>,
     public val customSections: List<CustomSection>,
-    /** The module's locally declared exception tags, in declaration order. */
+    /** The exception tags the module declares itself, in declaration order; [tagSpace] has the imported ones too. */
     public val tags: List<TagType> = emptyList(),
 ) {
     // An index space lists the imports of a kind first, then the module's own definitions.
@@ -130,6 +134,10 @@ public class Module(
         imports.mapNotNull { (it.descriptor as? ImportDescriptor.Global)?.type }
     }
 
+    public val tagSpace: List<TagType> by lazy {
+        imports.mapNotNull { (it.descriptor as? ImportDescriptor.Tag)?.type } + tags
+    }
+
     /** The type of the function at [index] in the function index space, or null if there is none. */
     public fun functionType(index: UInt): FunctionType? = functionSpace.at(index)?.let { types.at(it) }
 
@@ -138,6 +146,9 @@ public class Module(
     public fun memoryType(index: UInt): MemoryType? = memorySpace.at(index)
 
     public fun globalType(index: UInt): GlobalType? = globalSpace.at(index)
+
+    /** The function type of the tag at [index]: its parameters are what an exception with the tag carries. */
+    public fun tagType(index: UInt): FunctionType? = tagSpace.at(index)?.let { types.at(it.typeIndex) }
 }
 
 /** The element at a u32 [index], or null when it is out of range. A u32 does not fit in Int. */

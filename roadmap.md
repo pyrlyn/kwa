@@ -14,7 +14,6 @@ Critical path, in order:
 - T07 — Object model
 - T08 — Strings and arrays
 - T09 — Coroutines and async
-- T10 — Exceptions
 - T11 — SIMD
 - T12 — Threads
 - T13 — Debug info

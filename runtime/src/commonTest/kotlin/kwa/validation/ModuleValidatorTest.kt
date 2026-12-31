@@ -11,6 +11,7 @@ import kwa.module.Import
 import kwa.module.ImportDescriptor
 import kwa.module.Instruction
 import kwa.module.NumericOp
+import kwa.module.TagType
 import kwa.module.ValueType
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -187,6 +188,7 @@ class ModuleValidatorTest {
             tables = listOf(table()),
             memories = listOf(memory()),
             globals = listOf(global(I32, i32(0))),
+            tags = listOf(TagType(0u)),
             exports = listOf(Export("x", kind, index)),
         )
 
@@ -195,6 +197,7 @@ class ModuleValidatorTest {
         assertInvalid(ValidationError.UnknownTable, exporting(ExternalKind.Table, 1u))
         assertInvalid(ValidationError.UnknownMemory, exporting(ExternalKind.Memory, 1u))
         assertInvalid(ValidationError.UnknownGlobal, exporting(ExternalKind.Global, 1u))
+        assertInvalid(ValidationError.UnknownTag, exporting(ExternalKind.Tag, 1u))
     }
 
     @Test

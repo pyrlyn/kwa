@@ -127,7 +127,7 @@ class ModuleDecoderTest {
         fun import(vararg descriptor: Int) =
             Wasm.module(Wasm.section(Wasm.IMPORT, Wasm.vec(Wasm.name("a") + Wasm.name("b") + Wasm.bytes(*descriptor))))
 
-        assertDecodeError(DecodeError.InvalidExternalKind) { decodeModule(import(0x04, 0x00)) }
+        assertDecodeError(DecodeError.InvalidExternalKind) { decodeModule(import(0x05, 0x00)) }
         assertDecodeError(DecodeError.InvalidReferenceType) { decodeModule(import(0x01, 0x7F, 0x00, 0x01)) }
         assertDecodeError(DecodeError.InvalidLimits) { decodeModule(import(0x02, 0x02, 0x01)) }
         assertDecodeError(DecodeError.InvalidMutability) { decodeModule(import(0x03, 0x7F, 0x02)) }
@@ -356,7 +356,7 @@ class ModuleDecoderTest {
     @Test
     fun exportSectionRejectsBadEntries() {
         assertDecodeError(DecodeError.InvalidExternalKind) {
-            decodeModule(Wasm.module(Wasm.section(Wasm.EXPORT, Wasm.vec(Wasm.name("x") + Wasm.bytes(0x04, 0x00)))))
+            decodeModule(Wasm.module(Wasm.section(Wasm.EXPORT, Wasm.vec(Wasm.name("x") + Wasm.bytes(0x05, 0x00)))))
         }
         assertDecodeError(DecodeError.InvalidUtf8) {
             decodeModule(Wasm.module(Wasm.section(Wasm.EXPORT, Wasm.bytes(0x01, 0x01, 0xFF, 0x00, 0x00))))

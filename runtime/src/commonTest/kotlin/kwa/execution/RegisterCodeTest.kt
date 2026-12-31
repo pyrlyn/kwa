@@ -1,6 +1,7 @@
 package kwa.execution
 
 import kwa.module.BlockType
+import kwa.module.CatchClause
 import kwa.module.FunctionType
 import kwa.module.Instruction
 import kwa.module.Instruction.Block
@@ -28,6 +29,7 @@ import kwa.module.LocalGroup
 import kwa.module.Module
 import kwa.module.NumericOp
 import kwa.module.StoreOp
+import kwa.module.TagType
 import kwa.module.ValueType
 import kwa.validation.I32
 import kwa.validation.I64
@@ -566,5 +568,32 @@ class RegisterCodeTest {
         val module = mainFunction(Unreachable)
         assertEquals(listOf("0: unreachable"), code(module))
         assertTrap(TrapKind.Unreachable) { run(module) }
+    }
+
+    @Test
+    fun aTryTableAddsHandlersAndNoCode() {
+        fun around(vararg wrapped: Instruction) =
+            mainFunction(
+                Block(I32_RESULT),
+                *wrapped,
+                End,
+                parameters = ONE_I32,
+                results = ONE_I32,
+                around = testModule(types = listOf(FunctionType(ONE_I32, emptyList())), tags = listOf(TagType(1u))),
+            )
+        val guarded = arrayOf(LocalGet(0u), Call(0u))
+        val plain = around(*guarded)
+        val clauses = listOf(CatchClause(0u, withReference = false, label = 0u))
+        val covered = around(Instruction.TryTable(I32_RESULT, clauses), *guarded, End)
+        assertEquals(code(plain), code(covered))
+        assertTrue(compiled(plain).handlers.isEmpty())
+
+        val handler = compiled(covered).handlers.single()
+        val callAt = code(covered).single { " call " in it }.substringBefore(':').trim().toInt()
+        assertTrue(callAt in handler.from until handler.to, "call at $callAt, handler ${handler.from}..${handler.to}")
+        assertEquals(0, handler.tag)
+        assertFalse(handler.withReference)
+        // The code after the block follows the covered code directly.
+        assertEquals(handler.to, handler.target)
     }
 }

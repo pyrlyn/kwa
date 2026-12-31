@@ -1,7 +1,9 @@
 package kwa.cli
 
 import kwa.binary.ModuleDecodeException
+import kwa.execution.ExceptionInstance
 import kwa.execution.FunctionInstance
+import kwa.execution.GuestException
 import kwa.execution.LinkException
 import kwa.execution.MemoryInstance
 import kwa.execution.ModuleInstance
@@ -84,6 +86,9 @@ internal fun runModule(
     } catch (trap: Trap) {
         io.err("kwa: $path: trap: ${trap.message}")
         EXIT_FAILURE
+    } catch (thrown: GuestException) {
+        io.err("kwa: $path: ${describeException(thrown.exception)}")
+        EXIT_FAILURE
     }
 }
 
@@ -147,7 +152,7 @@ internal fun parseArgument(
         ValueType.I64 -> (text.toLongOrNull() ?: text.toULongOrNull()?.toLong())?.let { Value.I64(it) }
         ValueType.F32 -> text.toFloatOrNull()?.let { Value.f32(it) }
         ValueType.F64 -> text.toDoubleOrNull()?.let { Value.f64(it) }
-        ValueType.V128, ValueType.FuncRef, ValueType.ExternRef -> null
+        ValueType.V128, ValueType.FuncRef, ValueType.ExternRef, ValueType.ExnRef -> null
     }
 
 /** A result as `kwa run` prints it: integers signed, floats in Kotlin's notation, references by kind. */
@@ -159,4 +164,11 @@ internal fun formatResult(value: Value): String =
         is Value.F64 -> value.value.toString()
         is Value.FuncRef -> if (value.function == null) "ref.null func" else "ref.func"
         is Value.ExternRef -> if (value.reference == null) "ref.null extern" else "ref.extern"
+        is Value.ExnRef -> if (value.exception == null) "ref.null exn" else "ref.exn"
     }
+
+/** An exception no guest function caught, with its values as `kwa run` prints results. */
+private fun describeException(exception: ExceptionInstance): String {
+    val values = exception.arguments
+    return "uncaught exception" + if (values.isEmpty()) "" else values.joinToString(" ", ": ") { formatResult(it) }
+}

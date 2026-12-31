@@ -217,18 +217,22 @@ A function stays in the interpreter, with the reason `kwa compile` prints, when 
 | `more than one result` | `(result i32 i64)`; multi-value *blocks* are compiled |
 | `reference instructions` | `ref.null`, `ref.is_null`, `ref.func` |
 | `table instructions` | `table.get`, `table.set`, `table.size`, `table.grow`, `table.fill`, `table.copy`, `table.init`, `elem.drop` |
+| `exception instructions` | `try_table`, `throw`, `throw_ref` |
+| `tail calls` | `return_call`, `return_call_indirect` |
 | `passive data segments` | `memory.init`, `data.drop` |
 | `select of type …`, `a block of type …`, `a call or block with a value of type …` | references on the operand stack |
 
 Such a function is still called directly from native code (through the call callback) and can call
-native code itself; only its own body is interpreted.
+native code itself; only its own body is interpreted. An exception thrown there passes through native
+frames like a host failure does: the runtime holds it, the native code returns, and the call that
+entered native code throws it again, so an interpreted caller can catch it.
 
 ## Tests
 
 - `runtime/src/posixTest/kotlin/kwa/execution/aot/AotTest.kt` compiles `testdata/aot.wat` (every
   supported construct, a host import, a fallback in each direction) with the local clang and checks
   that native code and the interpreter agree on every export, memory included, after a
-  compile → save → load → run round trip; every trap kind; a host trap crossing native frames;
+  compile → save → load → run round trip; every trap kind; a host trap and an exception (`testdata/exceptions.wat`) crossing native frames;
   stack exhaustion; the memory cap (a sub-page memory included) and the refusal of gas; the fallback
   list; the header fields and the rejection of every mismatch (magic, format, engine, triple, hash,
   module bytes, truncation, trailing bytes, another module); a missing compiler; re-entrant calls;
@@ -238,7 +242,8 @@ native code itself; only its own body is interpreted.
   artifact encoding and decoding, and the emitter's fallback reasons and output.
 - `cli/src/commonTest/kotlin/kwa/cli/CompileTest.kt`: `kwa compile` and `run --allow-precompiled`.
 - `scripts/smoke.sh` compiles `testdata/run.wasm` and runs it natively: results, multi-value
-  fallback, traps, the memory cap, stack exhaustion, a module passed as an artifact, and gas.
+  fallback, traps, the memory cap, stack exhaustion, a module passed as an artifact, and gas; and
+  `testdata/exceptions.wasm`: an exception caught and not caught across native code.
 - The official core tests run with every module compiled ahead of time:
   `scripts/spec.py <kwa> --aot` (`kwa script --aot`, which compiles each module, saves and reloads
   the artifact, and instantiates from it). It is slower than the interpreted run because clang runs

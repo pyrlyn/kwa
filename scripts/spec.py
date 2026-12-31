@@ -2,7 +2,9 @@
 """Run the official WebAssembly core tests through `kwa validate` and `kwa script`.
 
 Each `.wast` script of third_party/spec/test/core is converted with `wasm-tools json-from-wast`
-into its modules and a list of commands. The runner checks them in two passes.
+into its modules and a list of commands. The scripts of the exception-handling proposal
+(third_party/exception-handling) run too, as `proposals/exception-handling/<name>.wast`. The runner
+checks them in two passes.
 
 Decoding and validation, through `kwa validate`:
 
@@ -14,7 +16,8 @@ Execution, through `kwa script`: the commands of one script are written, in orde
 (the format is described in cli/src/commonMain/kotlin/kwa/cli/Script.kt) and run in one process:
 
     module, register, action
-    assert_return, assert_trap, assert_exhaustion, assert_unlinkable, assert_uninstantiable
+    assert_return, assert_trap, assert_exhaustion, assert_exception
+    assert_unlinkable, assert_uninstantiable
 
 Text-format `assert_malformed` modules need a text parser, which kwa does not have; they are counted
 and reported, not run. The pass and fail counts of the execution pass are printed per script.
@@ -39,6 +42,16 @@ EXIT_FAILURE = 1
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC_TESTS = ROOT / "third_party" / "spec" / "test" / "core"
+
+# Proposals newer than third_party/spec: where their tests are, and which scripts are about the
+# proposal. The rest of a proposal's repository is a copy of the core tests.
+PROPOSALS = {
+    "proposals/exception-handling": (
+        ROOT / "third_party" / "exception-handling" / "test" / "core",
+        ("imports.wast", "tag.wast", "throw.wast", "throw_ref.wast", "try_table.wast"),
+    ),
+}
+
 SKIP_FILE = ROOT / "testdata" / "spec-skip.txt"
 
 # Files per `kwa validate` call: few enough to stay far below the command-line length limit.
@@ -57,6 +70,7 @@ EXECUTED = (
     "assert_return",
     "assert_trap",
     "assert_exhaustion",
+    "assert_exception",
     "assert_unlinkable",
     "assert_uninstantiable",
 )
@@ -117,6 +131,17 @@ class Skips:
 
 
 Case = collections.namedtuple("Case", "script line command expected path text")
+
+
+def script_path(name):
+    """The file of the script `name`: a core test, or one of a proposal by its directory."""
+    directory, _, script = name.rpartition("/")
+    return PROPOSALS[directory][0] / script if directory in PROPOSALS else SPEC_TESTS / name
+
+
+def all_scripts():
+    core = [str(path.relative_to(SPEC_TESTS)) for path in SPEC_TESTS.rglob("*.wast")]
+    return sorted(core + [f"{directory}/{script}" for directory, (_, scripts) in PROPOSALS.items() for script in scripts])
 
 
 def convert(wasm_tools, script, out_dir):
@@ -186,6 +211,8 @@ def script_line(command, script_dir):
         return ["action", line, *action_fields(command["action"])]
     if kind == "assert_return":
         return ["assert_return", line, *action_fields(command["action"]), "=", *map(value, command["expected"])]
+    if kind == "assert_exception":
+        return ["assert_exception", line, *action_fields(command["action"])]
     if kind in ("assert_trap", "assert_exhaustion"):
         if "action" not in command:  # a module whose instantiation traps
             return ["assert_uninstantiable", line, module_path(), hexed(command["text"])]
@@ -231,19 +258,20 @@ def main():
     parser.add_argument("--wasm-tools", default="wasm-tools", help="the wasm-tools executable (default: from PATH)")
     parser.add_argument("--keep", metavar="DIR", help="keep the converted modules in DIR (it must not exist)")
     parser.add_argument("--aot", action="store_true", help="compile every executed module ahead of time")
-    parser.add_argument("scripts", nargs="*", help="scripts to run, relative to test/core (default: all)")
+    parser.add_argument("scripts", nargs="*", help="scripts to run, by the names in the output (default: all)")
     args = parser.parse_args()
 
     kwa = pathlib.Path(args.kwa).resolve()
     if not kwa.is_file():
         sys.exit(f"{kwa}: no such executable")
-    if not SPEC_TESTS.is_dir():
-        sys.exit(f"{SPEC_TESTS} is missing; run: git submodule update --init")
+    for tests in (SPEC_TESTS, *(directory for directory, _ in PROPOSALS.values())):
+        if not tests.is_dir():
+            sys.exit(f"{tests} is missing; run: git submodule update --init")
     if shutil.which(args.wasm_tools) is None:
         sys.exit(f"{args.wasm_tools}: not found; install wasm-tools or name it with --wasm-tools")
 
     skips = Skips(SKIP_FILE)
-    names = args.scripts or sorted(str(path.relative_to(SPEC_TESTS)) for path in SPEC_TESTS.rglob("*.wast"))
+    names = args.scripts or all_scripts()
 
     with tempfile.TemporaryDirectory() as temporary:
         work = pathlib.Path(args.keep).resolve() if args.keep else pathlib.Path(temporary)
@@ -255,7 +283,7 @@ def main():
                 continue
             script_dir = pathlib.Path(name).with_suffix("")
             try:
-                commands = convert(args.wasm_tools, SPEC_TESTS / name, work / script_dir)
+                commands = convert(args.wasm_tools, script_path(name), work / script_dir)
             except (RuntimeError, OSError) as failure:
                 problems.append(f"{name}: cannot convert: {failure}")
                 continue

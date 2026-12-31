@@ -39,4 +39,5 @@ request that starts using it. Versions of the installable tools are pinned in [`
 | Package | Where | Source | Why here |
 | --- | --- | --- | --- |
 | `WebAssembly/spec` at tag `wg-2.0` | local (`third_party/spec`) | https://github.com/WebAssembly/spec | The official core tests, run by `scripts/spec.py` |
+| `WebAssembly/exception-handling` at commit `af287a73` | local (`third_party/exception-handling`) | https://github.com/WebAssembly/exception-handling | The official tests of the exception-handling proposal, run by `scripts/spec.py` |
 | `WebAssembly/wasi-testsuite` at branch `prod/testsuite-base` | local (`third_party/wasi-testsuite`) | https://github.com/WebAssembly/wasi-testsuite | The official WASI preview 1 tests, run by `scripts/wasi.py` |

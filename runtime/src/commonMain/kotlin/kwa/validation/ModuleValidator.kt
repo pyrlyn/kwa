@@ -11,6 +11,7 @@ import kwa.module.Limits
 import kwa.module.MemoryType
 import kwa.module.Module
 import kwa.module.TableType
+import kwa.module.TagType
 import kwa.module.ValueType
 import kwa.module.at
 
@@ -25,7 +26,7 @@ internal const val MAX_FUNCTION_PARAMETERS = 1000
 internal const val MAX_FUNCTION_RESULTS = 1000
 
 /**
- * Checks [module] against the validation rules of WebAssembly 2.0 and throws
+ * Checks [module] against the validation rules of WebAssembly 2.0, exception handling and tail calls, and throws
  * [ModuleValidationException] at the first one it breaks. A module that passes is type-correct:
  * every index points at something and every instruction finds the operands it expects.
  *
@@ -86,6 +87,7 @@ private class ModuleValidator(
                 is ImportDescriptor.Table -> checkTable(descriptor.type, where)
                 is ImportDescriptor.Memory -> checkMemory(descriptor.type, where)
                 is ImportDescriptor.Global -> Unit
+                is ImportDescriptor.Tag -> checkTag(descriptor.type, where)
             }
         }
     }
@@ -96,12 +98,16 @@ private class ModuleValidator(
     ): FunctionType = module.types.at(index) ?: fail(ValidationError.UnknownType, where, "unknown type $index")
 
     private fun checkTags() {
-        module.tags.forEachIndexed { index, tag ->
-            val where = "tag $index"
-            val type = checkTypeIndex(tag.typeIndex, where)
-            if (type.results.isNotEmpty()) {
-                fail(ValidationError.InvalidTagType, where, "invalid exception type: non-empty tag result type")
-            }
+        val imported = module.tagSpace.size - module.tags.size
+        module.tags.forEachIndexed { index, tag -> checkTag(tag, "tag ${imported + index}") }
+    }
+
+    private fun checkTag(
+        tag: TagType,
+        where: String,
+    ) {
+        if (checkTypeIndex(tag.typeIndex, where).results.isNotEmpty()) {
+            fail(ValidationError.InvalidTagType, where, "invalid exception type: non-empty tag result type")
         }
     }
 
@@ -228,6 +234,8 @@ private class ModuleValidator(
                     module.memoryType(index) ?: fail(ValidationError.UnknownMemory, where, "unknown memory $index")
                 ExternalKind.Global ->
                     module.globalType(index) ?: fail(ValidationError.UnknownGlobal, where, "unknown global $index")
+                ExternalKind.Tag ->
+                    module.tagSpace.at(index) ?: fail(ValidationError.UnknownTag, where, "unknown tag $index")
             }
             // The name comes from the module, so it stays out of the message.
             if (!names.add(export.name)) fail(ValidationError.DuplicateExportName, where, "duplicate export name")

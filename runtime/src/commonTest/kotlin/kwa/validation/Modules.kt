@@ -16,6 +16,7 @@ import kwa.module.LocalGroup
 import kwa.module.MemoryType
 import kwa.module.Module
 import kwa.module.TableType
+import kwa.module.TagType
 import kwa.module.ValueType
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,6 +30,7 @@ internal val F32 = ValueType.F32
 internal val F64 = ValueType.F64
 internal val FuncRef = ValueType.FuncRef
 internal val ExternRef = ValueType.ExternRef
+internal val ExnRef = ValueType.ExnRef
 
 internal val NO_TYPES: List<ValueType> = emptyList()
 
@@ -47,6 +49,7 @@ internal fun testModule(
     elements: List<ElementSegment> = emptyList(),
     code: List<FunctionBody> = emptyList(),
     data: List<DataSegment> = emptyList(),
+    tags: List<TagType> = emptyList(),
 ): Module =
     Module(
         types = types,
@@ -62,6 +65,7 @@ internal fun testModule(
         code = code,
         data = data,
         customSections = emptyList(),
+        tags = tags,
     )
 
 internal fun const(vararg instructions: Instruction): ConstExpression = ConstExpression(instructions.toList())
@@ -117,6 +121,7 @@ internal fun function(
         elements = around.elements,
         code = listOf(FunctionBody(locals, instructions.toList())) + around.code,
         data = around.data,
+        tags = around.tags,
     )
 
 internal fun assertValid(module: Module) = validateModule(module)

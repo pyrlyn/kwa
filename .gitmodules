@@ -7,3 +7,7 @@
 	url = https://github.com/WebAssembly/wasi-testsuite
 	branch = prod/testsuite-base
 	shallow = true
+[submodule "third_party/exception-handling"]
+	path = third_party/exception-handling
+	url = https://github.com/WebAssembly/exception-handling
+	shallow = true
