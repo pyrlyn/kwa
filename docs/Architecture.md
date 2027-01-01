@@ -69,7 +69,7 @@ flowchart TB
 Every trap is a Kotlin `Trap` exception with a `TrapKind`. A host function that throws a `Trap`
 traps the guest; one that throws a `HostExit` stops the guest and reaches the caller of `invoke`
 unchanged; any other exception becomes a trap of kind `HostFunction`. After a trap the store and
-its instances stay usable. `StoreLimits` gives a store a gas budget and a memory cap; see
+its instances stay usable. `StoreLimits` gives a store a gas budget, a memory cap and a table cap; see
 [[execution#Limits for guests|limits for guests]].
 
 ## WASI

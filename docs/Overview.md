@@ -26,8 +26,8 @@ command-line tool, `kwa`.
 - **Validation.** Modules are checked against the specification's type system. See
   [[validation]].
 - **Execution.** An interpreter over register bytecode with fused instructions: instantiation,
-  linking, calls, memory, tables, globals and traps, with an optional gas limit and memory cap
-  per store. See [[execution]].
+  linking, calls, memory, tables, globals and traps, with an optional gas limit, memory cap
+  and table cap per store. See [[execution]].
 - **Ahead-of-time compilation.** `kwa compile` lowers a module to LLVM IR, builds a shared
   library with clang and writes a `.cwasm` artifact that `kwa run --allow-precompiled` loads.
   Functions the compiler does not support stay in the interpreter. See [[aot]].

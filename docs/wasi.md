@@ -32,7 +32,7 @@ $ kwa run --dir ./data::/data --env GREETING=hello guest.wasm -- /data a b
   `HOST` taken at start. The guest can read and write it freely; nothing reaches the disk, and
   everything is discarded at exit.
 - `--env KEY=VALUE` adds an environment variable; the guest sees no other variable of the host.
-- `--gas` and `--max-memory` apply to WASI programs too ([[usage#`kwa run`|usage]]).
+- `--gas`, `--max-memory` and `--max-table-elements` apply to WASI programs too ([[usage#`kwa run`|usage]]).
 
 A usage error (a bad option, a missing host directory) exits with 2, a module that does not link
 or has no `_start` with 1, a trap with 1, and otherwise the guest's own status. The guest's standard

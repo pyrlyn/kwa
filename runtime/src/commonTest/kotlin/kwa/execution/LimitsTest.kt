@@ -15,13 +15,18 @@ import kwa.module.Instruction.LocalTee
 import kwa.module.Instruction.Loop
 import kwa.module.Instruction.MemoryGrow
 import kwa.module.Instruction.MemorySize
+import kwa.module.Instruction.RefNull
 import kwa.module.Instruction.Store as StoreInstruction
+import kwa.module.Instruction.TableGrow
+import kwa.module.Instruction.TableSize
 import kwa.module.LoadOp
 import kwa.module.Module
 import kwa.module.NumericOp
 import kwa.module.StoreOp
+import kwa.validation.FuncRef
 import kwa.validation.I32
 import kwa.validation.memory
+import kwa.validation.table
 import kwa.validation.testModule
 import kwa.validation.validateModule
 import kotlin.test.Test
@@ -108,6 +113,32 @@ private fun withMemory(
 ): Module = mainFunction(*instructions, results = ONE_I32, around = testModule(memories = listOf(memory(min = min))))
 
 private fun capped(bytes: Int): Store = Store(StoreLimits(maxMemoryBytes = bytes.toLong()))
+
+/** A cap on table elements, and the size two tables have when they use it up together. */
+private const val TABLE_CAP = 10L
+private const val HALF_TABLE_CAP = 5u
+
+/** The declared maximum of the endlessly growing table: a missing cap then fails the test instead of hanging it. */
+private const val TABLE_BACKSTOP = 100u
+
+private fun tableCapped(elements: Long): Store = Store(StoreLimits(maxTableElements = elements))
+
+/** `table.grow` by [delta] null references; leaves the old size or -1. */
+private fun growTable(
+    delta: Int,
+    table: UInt = 0u,
+): List<kwa.module.Instruction> = listOf(RefNull(FuncRef), I32Const(delta), TableGrow(table))
+
+private fun withTables(
+    sizes: List<UInt>,
+    body: List<kwa.module.Instruction>,
+    max: UInt? = null,
+): Module =
+    mainFunction(
+        *body.toTypedArray(),
+        results = ONE_I32,
+        around = testModule(tables = sizes.map { table(min = it, max = max) }),
+    )
 
 private fun lines(
     module: Module,
@@ -236,6 +267,7 @@ class LimitsTest {
         assertFailsWith<IllegalArgumentException> { metered(PLENTY).gas = -1 }
         assertFailsWith<IllegalArgumentException> { StoreLimits(gas = -1) }
         assertFailsWith<IllegalArgumentException> { StoreLimits(maxMemoryBytes = -1) }
+        assertFailsWith<IllegalArgumentException> { StoreLimits(maxTableElements = -1) }
     }
 
     @Test
@@ -252,6 +284,54 @@ class LimitsTest {
         val module = withMemory(2u, MemorySize)
         assertTrap(TrapKind.ResourceLimit) { instantiateValid(module, capped(PAGE_SIZE)) }
         assertEquals(listOf(i32(2)), instantiateValid(module, capped(2 * PAGE_SIZE)).invoke(MAIN))
+    }
+
+    @Test
+    fun aGuestThatGrowsATableWithoutEndStopsAtTheCap() {
+        // (loop (br_if 0 (i32.ne (table.grow (ref.null func) (i32.const 1)) (i32.const -1)))) (table.size)
+        val growUntilRefused =
+            listOf(Loop(BlockType.Empty)) + growTable(1) +
+                listOf(I32Const(-1), numeric(NumericOp.I32Ne), BrIf(0u), End, TableSize(0u))
+        val instance = instantiateValid(withTables(listOf(1u), growUntilRefused, max = TABLE_BACKSTOP), tableCapped(TABLE_CAP))
+        assertEquals(listOf(i32(TABLE_CAP.toInt())), instance.invoke(MAIN))
+        assertEquals(TABLE_CAP.toInt(), instance.tables[0].size)
+    }
+
+    @Test
+    fun theTableCapCountsEveryTableOfTheStore() {
+        val store = tableCapped(TABLE_CAP)
+        val first = instantiateValid(withTables(listOf(HALF_TABLE_CAP, 1u), body = growTable(1, table = 1u)), store)
+        val second = instantiateValid(withTables(listOf(HALF_TABLE_CAP - 2u), body = growTable(1)), store)
+        assertEquals(listOf(i32(1)), first.invoke(MAIN))
+        assertEquals(listOf(i32(-1)), second.invoke(MAIN), "the other instance used the last element")
+        assertEquals(listOf(i32(-1)), first.invoke(MAIN))
+        assertTrap(TrapKind.ResourceLimit) { store.table(table(min = 1u)) }
+        assertEquals(0, store.table(table(min = 0u)).size)
+    }
+
+    @Test
+    fun aRefusedGrowthLeavesTheRestOfTheTableCapFree() {
+        val store = tableCapped(TABLE_CAP)
+        val greedy = instantiateValid(withTables(listOf(HALF_TABLE_CAP), body = growTable(TABLE_CAP.toInt())), store)
+        assertEquals(listOf(i32(-1)), greedy.invoke(MAIN))
+        val modest = instantiateValid(withTables(listOf(0u), body = growTable(HALF_TABLE_CAP.toInt())), store)
+        assertEquals(listOf(i32(0)), modest.invoke(MAIN))
+    }
+
+    @Test
+    fun aGrowthPastTheDeclaredMaximumDoesNotUseUpTheCap() {
+        val store = tableCapped(TABLE_CAP)
+        val bounded = store.table(table(min = 1u, max = 1u))
+        assertEquals(-1, bounded.grow(1, NULL_REFERENCE))
+        assertEquals((TABLE_CAP - 1).toInt(), store.table(table(min = (TABLE_CAP - 1).toUInt())).size)
+    }
+
+    @Test
+    fun aTableLargerThanTheCapDoesNotInstantiate() {
+        val module = withTables(listOf(HALF_TABLE_CAP + 1u, HALF_TABLE_CAP), body = listOf(TableSize(0u)))
+        assertTrap(TrapKind.ResourceLimit) { instantiateValid(module, tableCapped(TABLE_CAP)) }
+        val size = (HALF_TABLE_CAP + 1u).toInt()
+        assertEquals(listOf(i32(size)), instantiateValid(module, tableCapped(TABLE_CAP + 1)).invoke(MAIN))
     }
 
     @Test
