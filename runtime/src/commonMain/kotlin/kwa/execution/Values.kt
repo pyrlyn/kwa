@@ -61,6 +61,13 @@ public sealed interface Value {
         override val type: ValueType get() = ValueType.ExternRef
     }
 
+    /** A reference to an exception of a guest; null is `ref.null exn`. */
+    public data class ExnRef(
+        val exception: ExceptionInstance?,
+    ) : Value {
+        override val type: ValueType get() = ValueType.ExnRef
+    }
+
     public companion object {
         public fun f32(value: Float): F32 = F32(value.toRawBits())
 
@@ -75,6 +82,7 @@ public sealed interface Value {
                 ValueType.F64 -> F64(0)
                 ValueType.FuncRef -> FuncRef(null)
                 ValueType.ExternRef -> ExternRef(null)
+                ValueType.ExnRef -> ExnRef(null)
                 ValueType.V128 -> V128(0, 0)
             }
     }
@@ -110,12 +118,15 @@ public enum class TrapKind(
     /** The store's gas ran out ([StoreLimits.gas]). */
     OutOfGas("out of gas"),
 
-    /** A host function threw something other than a [Trap]. */
+    /** A host function threw something other than a [Trap], a [HostExit] or a [GuestException]. */
     HostFunction("host function failed"),
 
     // Append new kinds: the AOT artifact ABI encodes the existing ordinals.
     /** The host requested cancellation at an interpreter checkpoint. */
     Interrupted("interrupted"),
+
+    /** `throw_ref` on a null `exnref`. */
+    NullExceptionReference("null exception reference"),
 }
 
 /**
@@ -131,7 +142,8 @@ public class Trap(
 /**
  * Thrown by a host function to end the guest on purpose rather than with a trap, as WASI
  * `proc_exit` does. The engine drops every guest frame and rethrows it, unchanged, to the caller
- * of [Store.invoke]; any other exception from a host function becomes a [Trap].
+ * of [Store.invoke]. A guest cannot catch it. Except for [GuestException], any other exception from
+ * a host function becomes a [Trap].
  */
 public open class HostExit(
     message: String,

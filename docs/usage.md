@@ -8,7 +8,7 @@ tags:
 # Building and using KWA
 
 KWA is in Phase 3 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
-WebAssembly 2.0 modules (without SIMD) with an interpreter, and can compile them ahead of time to
+WebAssembly 2.0 modules with an interpreter, and can compile them ahead of time to
 native code. How execution works is in [[execution]], ahead-of-time compilation in
 [[aot]].
 
@@ -26,7 +26,8 @@ Nothing else is needed to build and to run the unit tests. `mise run check` (or 
 downloads Gradle itself, the Kotlin Gradle plugin and, on the first native build, the
 Kotlin/Native compiler into `~/.konan`.
 
-The [[#Official core tests|official core tests]] additionally need the `third_party/spec` submodule,
+The [[#Official core tests|official core tests]] additionally need the `third_party/spec`
+and `third_party/exception-handling` submodules,
 Python 3 and [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools).
 
 [[aot|Ahead-of-time compilation]] (`kwa compile`, the AOT unit tests and the AOT checks of the
@@ -157,7 +158,8 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   (`-1` and `4294967295` are the same `i32`); floats use Kotlin's notation (`1.5`, `1e10`, `NaN`,
   `Infinity`). Reference parameters cannot be passed.
 - Results: integers are printed signed, floats in Kotlin's notation, references as `ref.null func`,
-  `ref.func`, `ref.null extern` or `ref.extern`.
+  `ref.func`, `ref.null extern`, `ref.extern`, `ref.null exn` or `ref.exn`. A printed float reads back
+  as the same number.
 - Only the WASI imports are provided, so a module that imports anything else fails with
   `cannot link: unknown import: <module>.<name>`. A module that exports `memory` can use WASI from
   the called function too.
@@ -165,7 +167,9 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   of the official tests: `unreachable`, `integer divide by zero`, `integer overflow`,
   `invalid conversion to integer`, `out of bounds memory access`, `out of bounds table access`,
   `undefined element`, `uninitialized element`, `indirect call type mismatch`,
-  `call stack exhausted`; and, with the options below, `out of gas` and `resource limit exceeded`.
+  `call stack exhausted`, `null exception reference`; and, with the options below, `out of gas` and `resource limit exceeded`.
+- An exception that the module does not catch ends the call with
+  `kwa: <file>: uncaught exception: <values>` and exit status 1.
 - A wrong number of arguments or one that does not parse is a usage error (exit status 2).
 
 Options, before the file (the WASI ones are in [[wasi#Running a program|wasi.md]]):
@@ -175,6 +179,8 @@ Options, before the file (the WASI ones are in [[wasi#Running a program|wasi.md]
 - `--max-memory <bytes>`: caps each linear memory. A module whose memory starts larger fails with
   `trap: resource limit exceeded`; `memory.grow` past the cap returns -1. A cap below 65536 bytes
   gives a one-page memory with only that many bytes.
+- `--max-table-elements <n>`: caps the elements of all tables together. A module whose tables start
+  larger fails with `trap: resource limit exceeded`; `table.grow` past the cap returns -1.
 
 ```console
 $ kwa run --gas 100000 testdata/bench.wasm loop 1000000
@@ -188,7 +194,7 @@ error.
 
 - `--allow-precompiled`: the file is an artifact of [[#`kwa compile`|`kwa compile`]] rather than a
   module; its compiled functions run as native code ([[aot|AOT]]), WASI commands included.
-  `--max-memory` and the WASI options apply; `--gas` cannot be combined with it (native code does
+  `--max-memory`, `--max-table-elements` and the WASI options apply; `--gas` cannot be combined with it (native code does
   not meter), which is a usage error. An artifact that is malformed, or was built by another engine
   version, for another target or from another module, is refused with
   `kwa: <file>: cannot load artifact: <reason>` and exit status 1.
@@ -230,7 +236,7 @@ stable one. The host module `spectest` of the reference interpreter (`print*`, `
 | Status | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | A file cannot be read or written, is not a well-formed binary module or, for `validate`, `run` and `compile`, is not a valid one; an artifact is refused; `compile` cannot run clang; `run` cannot link the module, finds no `_start` for a command, or the call traps; a `script` command fails. |
+| 1 | A file cannot be read or written, is not a well-formed binary module or, for `validate`, `run` and `compile`, is not a valid one; an artifact is refused; `compile` cannot run clang; `run` cannot link the module, finds no `_start` for a command, or the call traps or ends in an exception nobody catches; a `script` command fails. |
 | 2 | Usage error: unknown command or option, wrong number of arguments, a missing `--dir` directory, `--gas` with `--allow-precompiled`. |
 | other | A WASI command exits with the status it passes to `proc_exit`. |
 
@@ -276,10 +282,45 @@ mise run wasi-guests -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 `scripts/wasi.py` runs the official wasi-testsuite (preview 1), `scripts/wasi-guests.sh` a small
 Rust program; both can compare with Wasmtime. Both are described in [[wasi#Tests|wasi.md]].
 
+### Generated modules
+
+```sh
+mise run fuzz -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+scripts/fuzz.py <kwa> --seed 7 --count 5000 --seconds 1800 --save found   # a longer run of your own
+```
+
+`scripts/fuzz.py` looks for crashes and wrong results that the official tests do not reach. For each
+module:
+
+1. Two of three modules come from `wasm-tools smith`, which makes a valid module from random bytes,
+   with six exported functions of fixed names and types. Every second one of them is built not to
+   trap, as free ones mostly trap early. Generated loops and calls stop after a fixed amount of fuel.
+   They cover the whole instruction set, but their results seldom depend on what they computed. So
+   the third module holds random expressions over all numeric instructions, `select`, `if` and narrow
+   loads and stores, where every instruction counts for the result.
+2. `kwa run` and `wasmtime run --invoke` call each function with the same arguments, chosen from
+   edge values, each in a new process. Integers and floats are compared by their bits, any NaN equals
+   any other, and traps by their reason. How deep a guest may recurse is up to the engine, so
+   `call stack exhausted` equals everything.
+3. Up to three bytes of the module are changed. `kwa validate` and `wasm-tools validate` must then
+   agree whether it is valid, apart from the size limits of wasm-tools.
+
+A crash, a hang (30 seconds) or an unexpected message of `kwa` is a failure as well. The modules
+depend only on the seed (default 0), so a run repeats exactly. CI runs 300 modules, at most two
+minutes, on Linux after the WASI tests. `--save DIR` writes each failing module with the command that
+shows the difference; [testdata/fuzz](../testdata/fuzz/README.md) says how to keep it as a regression
+test.
+
+Limits: the comparison sees only returned values and traps, not memory and globals; functions with
+reference parameters, imports, SIMD and code compiled ahead of time are not covered.
+
 ### Official core tests
 
 The test suite of the WebAssembly specification is a submodule in `third_party/spec`, pinned to the
-`wg-2.0` tag of [WebAssembly/spec](https://github.com/WebAssembly/spec). Fetch it once:
+`wg-2.0` tag of [WebAssembly/spec](https://github.com/WebAssembly/spec). That version has no exception
+handling, so the tests of the
+[proposal](https://github.com/WebAssembly/exception-handling) come from a second submodule,
+`third_party/exception-handling`. Fetch both once:
 
 ```sh
 git submodule update --init
@@ -287,7 +328,8 @@ git submodule update --init
 
 `scripts/spec.py` converts every `.wast` script of `third_party/spec/test/core` with
 `wasm-tools json-from-wast`, runs the binary modules through `kwa validate`, and runs the commands
-that execute code through `kwa script`. It prints the execution results per script, then a summary:
+that execute code through `kwa script`. The five scripts of the proposal (`imports`, `tag`, `throw`,
+`throw_ref`, `try_table`) run in the same way and are listed under `proposals/exception-handling/`. It prints the execution results per script, then a summary:
 
 ```console
 $ mise run spec -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
@@ -297,20 +339,21 @@ execution, per script: passed failed script
    …
     50      0 unwind.wast
    155 executed: action
+    18 executed: assert_exception
     15 executed: assert_exhaustion
- 45734 executed: assert_return
-  2408 executed: assert_trap
+ 45801 executed: assert_return
+  2418 executed: assert_trap
     34 executed: assert_uninstantiable
-    83 executed: assert_unlinkable
-  1599 executed: module
-    22 executed: register
-  1091 not run: text format
-  2146 passed: assert_invalid
+   160 executed: assert_unlinkable
+  1661 executed: module
+    28 executed: register
+  1109 not run: text format
+  2163 passed: assert_invalid
    719 passed: assert_malformed
     34 passed: assert_uninstantiable
-    83 passed: assert_unlinkable
-  1599 passed: module
-   148 scripts run
+   160 passed: assert_unlinkable
+  1661 passed: module
+   153 scripts run
 spec: ok
 ```
 
@@ -325,7 +368,8 @@ Only the class of the answer is compared, not the wording of the message.
 The execution pass runs, in script order: `module` (instantiate; it becomes the current module),
 `register`, `action`, `assert_return` (results compared bit for bit; `nan:canonical` and
 `nan:arithmetic` by NaN class), `assert_trap` and `assert_exhaustion` (the call must trap with the
-expected message), `assert_unlinkable` (a link error) and `assert_uninstantiable` (a trap during
+expected message), `assert_exception` (the call must end in an exception nobody catches),
+`assert_unlinkable` (a link error) and `assert_uninstantiable` (a trap during
 instantiation). A message matches when it starts with the expected text, or when the expected text
 starts with the trap's own reason (the tests sometimes add a detail, as in
 `uninitialized element 2`).
@@ -334,13 +378,13 @@ The script exits with 1 and lists each mismatch as `FAIL <script>:<line>: …` w
 differs, when `kwa` gives no answer for a file or command (a crash), when a script takes longer
 than 600 seconds, or when a script cannot be converted.
 
-Not run, and counted in the summary: `assert_malformed` with a module in the text format (1091
+Not run, and counted in the summary: `assert_malformed` with a module in the text format (1109
 commands), because KWA has no text parser.
 
 Options:
 
 - `python3 scripts/spec.py <kwa> names.wast align.wast` runs only the named scripts (paths relative to
-  `third_party/spec/test/core`). The default full run is `mise run spec -- <kwa>`.
+  `third_party/spec/test/core`; those of the proposal by the names in the output). The default full run is `mise run spec -- <kwa>`.
 - `--wasm-tools PATH` names the `wasm-tools` executable when it is not on `PATH`.
 - `--aot` runs every module as native code: `kwa script --aot` compiles it ahead of time, writes
   and reloads the artifact, and instantiates from it ([[aot#Tests|AOT]]). Slower, since clang runs
@@ -377,8 +421,8 @@ wasm-tools parse testdata/run.wat -o testdata/run.wasm
 
 ## Options
 
-`kwa run` takes `--gas` and `--max-memory` (see [[#`kwa run`|`kwa run`]]) and the WASI options
-`--dir`, `--memdir` and `--env` ([[wasi#Running a program|wasi.md]]); all are off unless given, and
+`kwa run` takes `--gas`, `--max-memory` and `--max-table-elements` (see
+[[#`kwa run`|`kwa run`]]) and the WASI options `--dir`, `--memdir` and `--env` ([[wasi#Running a program|wasi.md]]); all are off unless given, and
 a guest sees no host directory or variable that is not named. There are no environment variables or
 build options.
 

@@ -9,7 +9,7 @@ KWA is not Kotlin/Wasm. Kotlin/Wasm compiles Kotlin *to* WebAssembly. KWA does t
 
 ## Status
 
-KWA meets the exit criteria of Phases 0 to 2 of the [roadmap](#phased-roadmap) and is working on Phase 3, host embedding: the Kotlin API, gas and memory limits exist, Kotlin/Wasm `wasmWasi` guests do not run yet. It decodes a WebAssembly 2.0 binary, rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter over register bytecode with fused instructions: instantiation, linking, calls, memory, tables, globals and traps, with an optional gas limit and memory cap per store. The decoder, the validator and the interpreter pass the official core tests, SIMD included (50 050 executing commands plus the malformed and invalid modules). `kwa run` runs WASI preview 1 commands with host or in-memory directories, environment variables and arguments, and passes all 72 preview 1 tests of the official [WASI testsuite](https://github.com/WebAssembly/wasi-testsuite) ([docs/wasi.md](docs/wasi.md)); preview 2 and `wasi:http` wait for the Component Model (T20).
+KWA meets the exit criteria of Phases 0 to 2 of the [roadmap](#phased-roadmap) and is working on Phase 3, host embedding: the Kotlin API, gas and memory limits exist, Kotlin/Wasm `wasmWasi` guests do not run yet. It decodes a WebAssembly 2.0 binary with exception handling and tail calls, rejects malformed input with a reason and a byte offset, validates the module against the specification's type system, and executes it with an interpreter over register bytecode with fused instructions: instantiation, linking, calls, tail calls, vectors (SIMD), memory, tables, globals, exceptions and traps, with an optional gas limit and memory cap per store. The decoder, the validator and the interpreter pass the official core tests, SIMD included, and those of the exception-handling proposal (50 290 executing commands plus the malformed and invalid modules). `kwa run` runs WASI preview 1 commands with host or in-memory directories, environment variables and arguments, and passes all 72 preview 1 tests of the official [WASI testsuite](https://github.com/WebAssembly/wasi-testsuite) ([docs/wasi.md](docs/wasi.md)); preview 2 and `wasi:http` wait for the Component Model (T20).
 
 ```sh
 mise install                                      # JDK 21, Python, wasm-tools, wasmtime (mise.toml)
@@ -253,7 +253,7 @@ Map guest asynchrony onto Kotlin coroutines without blocking the host event loop
 
 **Depends on:** T04 · **Estimate:** 4 weeks
 
-Implement the current [exception-handling proposal](https://github.com/WebAssembly/exception-handling) (`try_table`, typed exceptions, tag imports/exports) and a translation path for Kotlin exceptions thrown from host functions. Keep the legacy proposal available if Kotlin/Wasm `wasmJs`-style modules need to run. `wasmWasi` defaults to the new proposal, so this is required for those guests ([Kotlin configuration](https://kotlinlang.org/docs/wasm-configuration.html)).
+Implement the current [exception-handling proposal](https://github.com/WebAssembly/exception-handling) (`try_table`, typed exceptions, tag imports/exports) and a translation path for Kotlin exceptions thrown from host functions. The legacy encoding is not supported ([decision 0008](docs/decisions/0008-exception-handling.md)). `wasmWasi` defaults to the new proposal, so this is required for those guests ([Kotlin configuration](https://kotlinlang.org/docs/wasm-configuration.html)).
 
 ### T11 — SIMD
 
@@ -311,9 +311,9 @@ Research output: a comparison table (proposals, execution modes, embedding API, 
 
 **Threads.** Shared-everything vs. “one store, many guests”? How do Kotlin/Native workers, CMS marking, and Wasm `memory.atomic.wait` interact? Is `wasi-threads` worth implementing, or is a custom embedder API enough until WASI 0.3 async lands?
 
-**Exception handling.** New proposal only, or both new and legacy? How do Kotlin exceptions, Wasm tags, and WASI errors layer so a host bug is not silently turned into a guest-catchable exception?
+**Exception handling.** Answered by [decision 0008](docs/decisions/0008-exception-handling.md): only the new proposal, and only an explicit `GuestException` of a host function can be caught by the guest. Open: should the decoder translate the legacy encoding if a guest that matters still uses it?
 
-**Tail calls.** The [tail-call proposal](https://github.com/WebAssembly/tail-call) (`return_call`, `return_call_indirect`) is required for some language runtimes and is Tier 1 in Wasmtime. An interpreter can implement it without host-stack growth; an AOT path must not burn host frames per bounce. When does KWA guarantee O(1) tail-call stack use?
+**Tail calls.** The [tail-call proposal](https://github.com/WebAssembly/tail-call) (`return_call`, `return_call_indirect`) is required for some language runtimes and is Tier 1 in Wasmtime. An interpreter can implement it without host-stack growth; an AOT path must not burn host frames per bounce. When does KWA guarantee O(1) tail-call stack use? The interpreter does since [decision 0008](docs/decisions/0008-exception-handling.md); functions with tail calls are not compiled ahead of time yet.
 
 **DWARF and debugging.** Source maps vs. native DWARF vs. a Wasm-level debugger API (Wasmtime is splitting “native DWARF for LLDB” from a guest-debug instrumentation API). What is the minimum useful story for Kotlin/Wasm guests, whose toolchain may already emit DWARF or name sections?
 

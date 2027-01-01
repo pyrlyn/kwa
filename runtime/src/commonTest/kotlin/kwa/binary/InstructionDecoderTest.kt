@@ -339,8 +339,8 @@ class InstructionDecoderTest {
     @Test
     fun unknownOpcodesAreRejected() {
         assertMalformed(DecodeError.InvalidOpcode, 0x01, 0x06, END, offset = 1)
-        // return_call belongs to the tail call proposal.
-        assertMalformed(DecodeError.InvalidOpcode, 0x12, 0x00, END)
+        // call_ref belongs to the function references proposal.
+        assertMalformed(DecodeError.InvalidOpcode, 0x14, 0x00, END)
         assertMalformed(DecodeError.InvalidOpcode, 0x1D, END)
         assertMalformed(DecodeError.InvalidOpcode, 0x27, END)
         assertMalformed(DecodeError.InvalidOpcode, 0xC5, END)

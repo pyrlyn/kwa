@@ -5,6 +5,7 @@ import kwa.binary.decodeModule
 import kwa.execution.Extern
 import kwa.execution.FunctionInstance
 import kwa.execution.GlobalInstance
+import kwa.execution.GuestException
 import kwa.execution.ImportResolver
 import kwa.execution.LinkException
 import kwa.execution.ModuleInstance
@@ -35,6 +36,7 @@ import kwa.validation.validateModule
 //   assert_return <line> <action> = <expected>...
 //   assert_trap <line> <action> = <message>
 //   assert_exhaustion <line> <action> = <message>
+//   assert_exception <line> <action>
 //   assert_unlinkable <line> <path> <message>
 //   assert_uninstantiable <line> <path> <message>
 //
@@ -80,6 +82,9 @@ private class ScriptFailure(
 private class TrapFailure(
     val trap: Trap,
 ) : Exception(trap.message)
+
+/** An exception that no guest function caught during an action, for the assertions that expect one. */
+private class UncaughtFailure : Exception("uncaught exception")
 
 internal fun runScript(
     path: String,
@@ -145,6 +150,8 @@ private class ScriptRunner(
             dispatch(fields)
         } catch (unexpected: TrapFailure) {
             throw ScriptFailure("unexpected trap: ${unexpected.message}")
+        } catch (unexpected: UncaughtFailure) {
+            throw ScriptFailure("unexpected exception: ${unexpected.message}")
         }
     }
 
@@ -191,6 +198,16 @@ private class ScriptRunner(
                         return
                     }
                 throw ScriptFailure("expected a trap \"$message\", got ${results.joinToString(" ") { describe(it) }}")
+            }
+
+            "assert_exception" -> {
+                val results =
+                    try {
+                        perform(rest)
+                    } catch (_: UncaughtFailure) {
+                        return
+                    }
+                throw ScriptFailure("expected an exception, got ${results.joinToString(" ") { describe(it) }}")
             }
 
             "assert_unlinkable", "assert_uninstantiable" -> {
@@ -259,12 +276,14 @@ private class ScriptRunner(
             Result.failure(failure)
         } catch (failure: Trap) {
             Result.failure(failure)
+        } catch (failure: GuestException) {
+            Result.failure(failure)
         }
     }
 
     /**
-     * Runs an action. A trap becomes a [TrapFailure], for the assertions that expect one; any other
-     * problem is a [ScriptFailure].
+     * Runs an action. A trap becomes a [TrapFailure] and an exception an [UncaughtFailure], for the
+     * assertions that expect one; any other problem is a [ScriptFailure].
      */
     private fun perform(action: List<String>): List<Value> {
         val instance = module(action[1])
@@ -282,6 +301,8 @@ private class ScriptRunner(
                     store.invoke(function, arguments)
                 } catch (trap: Trap) {
                     throw TrapFailure(trap)
+                } catch (_: GuestException) {
+                    throw UncaughtFailure()
                 } catch (failure: IllegalArgumentException) {
                     throw ScriptFailure(failure.message ?: "bad arguments")
                 }
@@ -308,6 +329,7 @@ private fun parseValue(field: String): Value {
         "f32" -> Value.F32(bits32(bits))
         "f64" -> Value.F64(bits64(bits))
         "funcref" -> if (bits == NULL) Value.FuncRef(null) else throw ScriptFailure("cannot pass a non-null funcref")
+        "exnref" -> if (bits == NULL) Value.ExnRef(null) else throw ScriptFailure("cannot pass a non-null exnref")
         "externref" -> Value.ExternRef(if (bits == NULL) null else bits.toLong())
         "v128" -> parseVector(bits)
         else -> throw ScriptFailure("unsupported value $field")
@@ -401,6 +423,14 @@ private fun matches(
             }
         }
 
+        is Value.ExnRef -> {
+            when (bits) {
+                NULL -> actual.exception == null
+                ANY_REFERENCE -> actual.exception != null
+                else -> false
+            }
+        }
+
         is Value.ExternRef -> {
             when (bits) {
                 NULL -> actual.reference == null
@@ -419,6 +449,7 @@ private fun describe(value: Value): String =
         is Value.F64 -> "f64:${value.bits.toULong()}"
         is Value.V128 -> "v128:i64:${value.low.toULong()},${value.high.toULong()}"
         is Value.FuncRef -> "funcref:${if (value.function == null) NULL else ANY_REFERENCE}"
+        is Value.ExnRef -> "exnref:${if (value.exception == null) NULL else ANY_REFERENCE}"
         is Value.ExternRef -> "externref:${value.reference ?: NULL}"
     }
 

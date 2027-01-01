@@ -278,11 +278,25 @@ internal const val OP_GAS = OP_I64_STORE_IMM + 1
 /** Traps when the host has requested an interruption; only in the code of an interruptible store. */
 internal const val OP_INTERRUPT = OP_GAS + 1
 
+// Instructions that leave the running frame other than by a return.
+
+/** `tag r-first`: throws; the values are in consecutive registers. */
+internal const val OP_THROW = OP_INTERRUPT + 1
+
+/** `r-exception` */
+internal const val OP_THROW_REF = OP_THROW + 1
+
+/** `function r-arguments`: calls with the arguments in consecutive registers, in place of the running frame. */
+internal const val OP_RETURN_CALL = OP_THROW_REF + 1
+
+/** `type table r-index r-arguments` */
+internal const val OP_RETURN_CALL_INDIRECT = OP_RETURN_CALL + 1
+
 // The vector instructions (decision 0010). A vector is in one register like any other value, with
 // its high half at the same position of a second array.
 
 /** `r-result r-source`: copies both halves. Every move of a function that handles vectors. */
-internal const val OP_VECTOR_MOVE = OP_INTERRUPT + 1
+internal const val OP_VECTOR_MOVE = OP_RETURN_CALL_INDIRECT + 1
 
 /** `r-result low-0 low-1 high-0 high-1`: a constant, 32 bits at a time. */
 internal const val OP_VECTOR_CONST = OP_VECTOR_MOVE + 1
@@ -394,15 +408,17 @@ private val COMPARISON_NAMES = listOf("eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u"
 internal fun operandCount(op: Int): Int =
     when (op) {
         OP_UNREACHABLE, OP_RETURN, OP_INTERRUPT -> 0
-        OP_BR, OP_RETURN_ONE, OP_REF_NULL, OP_ELEM_DROP, OP_MEMORY_SIZE, OP_DATA_DROP, OP_GAS -> 1
+        OP_BR, OP_RETURN_ONE, OP_REF_NULL, OP_ELEM_DROP, OP_MEMORY_SIZE, OP_DATA_DROP, OP_GAS, OP_THROW_REF -> 1
         OP_BR_NEZ, OP_BR_EQZ, OP_BR_I64_NEZ, OP_BR_I64_EQZ, OP_RETURN_MANY, OP_CALL, OP_MOVE, OP_CONST,
         OP_GLOBAL_GET, OP_GLOBAL_SET, OP_REF_IS_NULL, OP_REF_FUNC, OP_TABLE_SIZE, OP_MEMORY_GROW,
-        OP_I32_EQZ, OP_I64_EQZ, OP_I32_WRAP_I64, OP_I64_EXTEND_I32_S, OP_I64_EXTEND_I32_U,
+        OP_I32_EQZ, OP_I64_EQZ, OP_I32_WRAP_I64, OP_I64_EXTEND_I32_S, OP_I64_EXTEND_I32_U, OP_THROW, OP_RETURN_CALL,
         -> 2
         OP_TABLE_GET, OP_TABLE_SET, OP_MEMORY_FILL, OP_MEMORY_COPY, OP_I32_LOAD, OP_I64_LOAD, OP_I32_LOAD8_U,
         OP_I32_STORE, OP_I64_STORE, OP_I32_STORE8, OP_UNARY, OP_I32_ADD_IMM, OP_I64_ADD_IMM,
         -> 3
-        OP_CALL_INDIRECT, OP_SELECT, OP_TABLE_GROW, OP_TABLE_FILL, OP_MEMORY_INIT, OP_LOAD, OP_STORE, OP_BINARY -> 4
+        OP_CALL_INDIRECT, OP_SELECT, OP_TABLE_GROW, OP_TABLE_FILL, OP_MEMORY_INIT, OP_LOAD, OP_STORE, OP_BINARY,
+        OP_RETURN_CALL_INDIRECT,
+        -> 4
         OP_TABLE_COPY, OP_TABLE_INIT -> 5
         in OP_FIRST_SPECIALIZED_BINARY until OP_GAS -> 3
         OP_VECTOR_MOVE, OP_VECTOR_GLOBAL_GET, OP_VECTOR_GLOBAL_SET, OP_VECTOR_RESULTS -> 2
@@ -482,6 +498,10 @@ internal fun opcodeName(op: Int): String =
         OP_I64_STORE_IMM -> "i64.store_imm"
         OP_GAS -> "gas"
         OP_INTERRUPT -> "interrupt"
+        OP_THROW -> "throw"
+        OP_THROW_REF -> "throw_ref"
+        OP_RETURN_CALL -> "return_call"
+        OP_RETURN_CALL_INDIRECT -> "return_call_indirect"
         OP_VECTOR_MOVE -> "v128.move"
         OP_VECTOR_CONST -> "v128.const"
         OP_VECTOR_SELECT -> "v128.select"

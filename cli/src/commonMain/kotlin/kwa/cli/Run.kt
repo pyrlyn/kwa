@@ -1,7 +1,9 @@
 package kwa.cli
 
 import kwa.binary.ModuleDecodeException
+import kwa.execution.ExceptionInstance
 import kwa.execution.FunctionInstance
+import kwa.execution.GuestException
 import kwa.execution.LinkException
 import kwa.execution.MemoryInstance
 import kwa.execution.ModuleInstance
@@ -20,6 +22,10 @@ import kwa.wasi.MEMORY_EXPORT
 import kwa.wasi.START_EXPORT
 import kwa.wasi.Wasi
 import kwa.wasi.WasiExit
+
+/** Digits after the point that tell any two doubles apart, and how far [exactText] looks, in units of the last one. */
+private const val FRACTION_DIGITS = 16
+private const val MAX_TEXT_ERROR = 9L
 
 /**
  * `kwa run`: validates and instantiates the module named in [operands] with the WASI preview 1
@@ -84,6 +90,9 @@ internal fun runModule(
     } catch (trap: Trap) {
         io.err("kwa: $path: trap: ${trap.message}")
         EXIT_FAILURE
+    } catch (thrown: GuestException) {
+        io.err("kwa: $path: ${describeException(thrown.exception)}")
+        EXIT_FAILURE
     }
 }
 
@@ -147,7 +156,7 @@ internal fun parseArgument(
         ValueType.I64 -> (text.toLongOrNull() ?: text.toULongOrNull()?.toLong())?.let { Value.I64(it) }
         ValueType.F32 -> text.toFloatOrNull()?.let { Value.f32(it) }
         ValueType.F64 -> text.toDoubleOrNull()?.let { Value.f64(it) }
-        ValueType.V128, ValueType.FuncRef, ValueType.ExternRef -> null
+        ValueType.V128, ValueType.FuncRef, ValueType.ExternRef, ValueType.ExnRef -> null
     }
 
 /** A result as `kwa run` prints it: integers signed, floats in Kotlin's notation, references by kind. */
@@ -156,8 +165,32 @@ internal fun formatResult(value: Value): String =
         is Value.I32 -> value.value.toString()
         is Value.I64 -> value.value.toString()
         is Value.F32 -> value.value.toString()
-        is Value.F64 -> value.value.toString()
+        is Value.F64 -> exactText(value.value)
         is Value.FuncRef -> if (value.function == null) "ref.null func" else "ref.func"
         is Value.V128 -> "v128 i64x2 0x${value.low.toHexString()} 0x${value.high.toHexString()}"
         is Value.ExternRef -> if (value.reference == null) "ref.null extern" else "ref.extern"
+        is Value.ExnRef -> if (value.exception == null) "ref.null exn" else "ref.exn"
     }
+
+/** An exception no guest function caught, with its values as `kwa run` prints results. */
+private fun describeException(exception: ExceptionInstance): String {
+    val values = exception.arguments
+    return "uncaught exception" + if (values.isEmpty()) "" else values.joinToString(" ", ": ") { formatResult(it) }
+}
+
+/**
+ * [value] in Kotlin's notation, as a decimal that reads back as the same number. Kotlin/Native 2.4 writes some
+ * doubles, 2^64 among them, with a digit too few, so that the text means a neighbouring double. That happens only in
+ * the notation with an exponent, and the right decimal is a few units of the last significant digit away.
+ */
+private fun exactText(value: Double): String {
+    val text = value.toString()
+    val end = text.indexOf('E')
+    if (end < 0 || text.toDouble() == value) return text
+    val point = text.indexOf('.')
+    val digits = (text.take(point) + text.substring(point + 1, end)).padEnd(point + FRACTION_DIGITS, '0').toLong()
+    return (1L..MAX_TEXT_ERROR)
+        .flatMap { listOf(digits + it, digits - it) }
+        .map { it.toString().run { take(point) + "." + drop(point) } + text.substring(end) }
+        .firstOrNull { it.toDouble() == value } ?: text
+}

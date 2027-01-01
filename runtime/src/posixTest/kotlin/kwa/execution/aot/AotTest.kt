@@ -1,6 +1,7 @@
 package kwa.execution.aot
 
 import kwa.binary.decodeModule
+import kwa.execution.GuestException
 import kwa.execution.ImportResolver
 import kwa.execution.ModuleInstance
 import kwa.execution.PAGE_SIZE
@@ -82,6 +83,17 @@ private val PONG_MODULE: ByteArray =
         """
         0061736d0100000001060160017f017f021c020470696e670470696e6700000470696e67057461626c65017000010302
         01000907010041000b01010a08010600200010000b0014046e616d65010d02000470696e670104706f6e67
+        """,
+    )
+
+/** testdata/exceptions.wasm: native and interpreted functions in turn, with an exception between them. */
+private val EXCEPTIONS_MODULE: ByteArray =
+    hex(
+        """
+        0061736d01000000010a0260017f0060017f017f030504010101010d03010000072504086e6567617469766504000664
+        6f75626c6500010567756172640002056f7574657200030a3404100020004100480440200008000b20000b0900200010
+        0041026c0b0d001f7f01000000200010010b0b09002000100241016a0b002b046e616d650117030005636865636b0106
+        646f75626c65020567756172640b0b0100086e65676174697665
         """,
     )
 
@@ -288,6 +300,23 @@ class AotTest {
         val trap = assertFailsWith<Trap> { instance.invoke("host", listOf(i32(1), i32(2))) }
         assertEquals("unreachable: from the host", trap.message)
         assertEquals(listOf<Value>(i32(55)), instance.invoke("fib", listOf(i32(10))))
+    }
+
+    @Test
+    fun anExceptionCrossesNativeFrames() {
+        val artifact = compileArtifact(EXCEPTIONS_MODULE)
+        assertEquals(mapOf(0 to "exception instructions", 2 to "exception instructions"), artifact.fallbacks)
+        val code = loadArtifact(artifact.bytes)
+        val instance = Store().instantiate(code.module, precompiled = code)
+        // Twice: the caught exception must leave nothing behind in the native binding.
+        repeat(2) {
+            // outer (native) calls guard, guard calls double (native), double calls check, check throws.
+            assertEquals(listOf<Value>(i32(-3)), instance.invoke("outer", listOf(i32(-4))))
+            assertEquals(listOf<Value>(i32(9)), instance.invoke("outer", listOf(i32(4))))
+        }
+        val uncaught = assertFailsWith<GuestException> { instance.invoke("double", listOf(i32(-4))) }
+        assertEquals(listOf<Value>(i32(-4)), uncaught.exception.arguments)
+        assertEquals(listOf<Value>(i32(8)), instance.invoke("double", listOf(i32(4))))
     }
 
     @Test

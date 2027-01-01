@@ -99,6 +99,11 @@ workflows: ci: {
 			}, {
 				name: "WASI guest against wasmtime"
 				run:  "mise run wasi-guests -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe"
+			}, {
+				// At most two minutes, and always the same modules, so that a pull request fails only for
+				// its own change.
+				name: "Generated modules against wasmtime"
+				run:  "mise run fuzz -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe"
 			}]
 		}
 		macosArm64: {

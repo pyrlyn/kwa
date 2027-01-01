@@ -43,6 +43,7 @@ internal const val TYPE_F64 = 0x7C
 internal const val TYPE_V128 = 0x7B
 internal const val TYPE_FUNCREF = 0x70
 internal const val TYPE_EXTERNREF = 0x6F
+internal const val TYPE_EXNREF = 0x69
 internal const val TYPE_FORM_FUNCTION = 0x60
 internal const val TAG_ATTRIBUTE_EXCEPTION = 0x00
 
@@ -56,6 +57,7 @@ internal const val KIND_FUNCTION = 0x00
 internal const val KIND_TABLE = 0x01
 internal const val KIND_MEMORY = 0x02
 internal const val KIND_GLOBAL = 0x03
+internal const val KIND_TAG = 0x04
 
 /** Stands in a block type for "no parameters and no results". */
 internal const val BLOCK_TYPE_EMPTY = 0x40
@@ -68,6 +70,8 @@ internal const val OP_BLOCK = 0x02
 internal const val OP_LOOP = 0x03
 internal const val OP_IF = 0x04
 internal const val OP_ELSE = 0x05
+internal const val OP_THROW = 0x08
+internal const val OP_THROW_REF = 0x0A
 internal const val OP_END = 0x0B
 internal const val OP_BR = 0x0C
 internal const val OP_BR_IF = 0x0D
@@ -75,9 +79,12 @@ internal const val OP_BR_TABLE = 0x0E
 internal const val OP_RETURN = 0x0F
 internal const val OP_CALL = 0x10
 internal const val OP_CALL_INDIRECT = 0x11
+internal const val OP_RETURN_CALL = 0x12
+internal const val OP_RETURN_CALL_INDIRECT = 0x13
 internal const val OP_DROP = 0x1A
 internal const val OP_SELECT = 0x1B
 internal const val OP_SELECT_TYPED = 0x1C
+internal const val OP_TRY_TABLE = 0x1F
 internal const val OP_LOCAL_GET = 0x20
 internal const val OP_LOCAL_SET = 0x21
 internal const val OP_LOCAL_TEE = 0x22
@@ -94,6 +101,14 @@ internal const val OP_F64_CONST = 0x44
 internal const val OP_REF_NULL = 0xD0
 internal const val OP_REF_IS_NULL = 0xD1
 internal const val OP_REF_FUNC = 0xD2
+
+// The first encoding of exception handling, which the specification replaced and KWA does not run
+// (decision 0008). Named so that the decoder can say what it found.
+internal const val OP_LEGACY_TRY = 0x06
+internal const val OP_LEGACY_CATCH = 0x07
+internal const val OP_LEGACY_RETHROW = 0x09
+internal const val OP_LEGACY_DELEGATE = 0x18
+internal const val OP_LEGACY_CATCH_ALL = 0x19
 
 /** Introduces the instructions numbered by the u32 that follows it. */
 internal const val OP_PREFIX_MISC = 0xFC
@@ -117,6 +132,12 @@ internal const val MISC_TABLE_COPY: UInt = 14u
 internal const val MISC_TABLE_GROW: UInt = 15u
 internal const val MISC_TABLE_SIZE: UInt = 16u
 internal const val MISC_TABLE_FILL: UInt = 17u
+
+// The forms of a catch clause of `try_table`.
+internal const val CATCH = 0x00
+internal const val CATCH_REF = 0x01
+internal const val CATCH_ALL = 0x02
+internal const val CATCH_ALL_REF = 0x03
 
 /** The byte the format reserves where a later version puts a memory index. */
 internal const val RESERVED_ZERO = 0x00

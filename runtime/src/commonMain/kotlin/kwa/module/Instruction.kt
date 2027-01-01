@@ -17,6 +17,17 @@ public sealed interface BlockType {
 }
 
 /**
+ * One clause of a `try_table`: `catch` and `catch_ref` with the tag at index [tag], `catch_all` and
+ * `catch_all_ref` with null. A match branches to [label] with the exception's values, if it names a
+ * tag, and then the exception itself, if [withReference].
+ */
+public data class CatchClause(
+    val tag: UInt?,
+    val withReference: Boolean,
+    val label: UInt,
+)
+
+/**
  * One instruction of a function body or a constant expression, in the order of the binary format.
  *
  * The sequence is flat: `block`, `loop` and `if` are followed by their content and closed by a
@@ -39,6 +50,23 @@ public sealed interface Instruction {
     public data class If(
         val type: BlockType,
     ) : Instruction
+
+    /**
+     * A block whose exceptions go to [catches], the first clause that matches winning. The labels of
+     * the clauses count from outside the block: 0 is the block around the `try_table`.
+     */
+    public data class TryTable(
+        val type: BlockType,
+        val catches: List<CatchClause>,
+    ) : Instruction
+
+    /** Throws an exception with the tag at index [tag]; the operands are what the tag's type takes. */
+    public data class Throw(
+        val tag: UInt,
+    ) : Instruction
+
+    /** Throws the exception of an `exnref` again. */
+    public data object ThrowRef : Instruction
 
     public data object Else : Instruction
 
@@ -65,6 +93,17 @@ public sealed interface Instruction {
     ) : Instruction
 
     public data class CallIndirect(
+        val type: UInt,
+        val table: UInt,
+    ) : Instruction
+
+    /** `return_call`: calls [function] in place of the running function. */
+    public data class ReturnCall(
+        val function: UInt,
+    ) : Instruction
+
+    /** `return_call_indirect`: calls through a table in place of the running function. */
+    public data class ReturnCallIndirect(
         val type: UInt,
         val table: UInt,
     ) : Instruction

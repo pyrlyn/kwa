@@ -55,6 +55,7 @@ internal val USAGE =
     Options of run:
       --gas <n>                 Allow n Wasm instructions, then trap.
       --max-memory <bytes>      Cap each linear memory.
+      --max-table-elements <n>  Cap the elements of all tables together.
       --allow-precompiled       The file is an artifact of `kwa compile`: its compiled
                                 functions run as native code. Not with --gas.
     WASI preview 1 options of run (the guest sees nothing else of the host):
@@ -65,8 +66,9 @@ internal val USAGE =
 
     Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
     or (validate, run, compile) is not a valid one, if an artifact is refused, if the
-    module cannot be instantiated or compiled, if the call traps or if a script command
-    fails, 2 on a usage error. A WASI command exits with the status it passes to proc_exit.
+    module cannot be instantiated or compiled, if the call traps or ends in an exception
+    nobody catches or if a script command fails, 2 on a usage error. A WASI command exits
+    with the status it passes to proc_exit.
     """.trimIndent()
 
 internal class FileReadException(
@@ -178,6 +180,7 @@ internal fun describeExport(
                 module.tableType(export.index)?.let { " ${it.elementType.text}${describeLimits(it.limits)}" }
             ExternalKind.Memory -> module.memoryType(export.index)?.let { describeLimits(it.limits) }
             ExternalKind.Global -> module.globalType(export.index)?.let(::describeGlobalType)
+            ExternalKind.Tag -> module.tagType(export.index)?.let(::describeFunctionType)
         }
     // The module is decoded but not validated, so an export may name something that does not exist.
     return "${export.kind.text} ${quote(export.name)}${detail ?: " <unresolved index ${export.index}>"}"

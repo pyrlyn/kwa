@@ -14,15 +14,19 @@ test it, its speed and its limits. The
 design is recorded in [[0003-interpreter|decision 0003]] (the engine),
 [[0004-register-bytecode|decision 0004]] (its register code) and
 [[0005-operand-variants-and-limits|decision 0005]] (constant operand forms, gas and the
-memory cap).
+memory cap), [[0008-exception-handling|decision 0008]] (exceptions) and [[0010-simd|decision 0010]]
+(vectors).
 
 ## What runs
 
-The whole WebAssembly 2.0 instruction set — the set the [[validation|validator]]
+The whole WebAssembly 2.0 instruction set, plus exception handling and tail calls — the set the [[validation|validator]]
 accepts:
 
 - control flow: `unreachable`, `nop`, `block`, `loop`, `if`/`else`, `br`, `br_if`, `br_table`,
   `return`, `call`, `call_indirect`, with multi-value block types;
+- exceptions: `try_table`, `throw`, `throw_ref`, with tags imported and exported; see
+  [[#Exceptions]];
+- tail calls: `return_call`, `return_call_indirect`, which take no stack however long the chain is;
 - locals, globals, `drop`, `select` (typed and untyped);
 - every numeric operator of `i32`, `i64`, `f32` and `f64`, sign extension, and the trapping and the
   saturating float-to-integer conversions;
@@ -47,6 +51,9 @@ The operators are written lane by lane in Kotlin, in `execution/Vectors.kt`. The
 not fast: guests get the results of SIMD code, not its speed. The AOT compiler leaves every
 function with a vector to the interpreter. There is nothing to switch on.
 
+Vectors can be the values of an exception and the arguments of a tail call like any other value, in
+guests and in `Store.exception` and `ExceptionInstance.arguments`.
+
 ## Embedding API
 
 Package `kwa.execution`:
@@ -65,24 +72,59 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | Type | Role |
 | --- | --- |
 | `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Only `interrupt()` is thread-safe. |
-| `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
+| `Store(StoreLimits(maxMemoryBytes, gas, maxTableElements = n))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
 | `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
 | `Store(StoreLimits(interruptible = true))` | Allows a watchdog to request cancellation with `store.interrupt()`, without turning on gas. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
 | `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [[aot]]. |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
 | `ModuleInstance` | `exports`, `export(name)`, `invoke(name, arguments)`. |
-| `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance` | The externs; `Store.hostFunction`, `table`, `memory` and `global` create host-side ones. |
-| `Value` | A typed value at the boundary: `I32`, `I64`, `F32` and `F64` (raw bits, so NaN payloads survive), `FuncRef`, `ExternRef`. |
+| `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance`, `TagInstance` | The externs; `Store.hostFunction`, `table`, `memory`, `global` and `tag` create host-side ones. |
+| `Value` | A typed value at the boundary: `I32`, `I64`, `F32` and `F64` (raw bits, so NaN payloads survive), `FuncRef`, `ExternRef`, `ExnRef`. |
 | `Trap` | Execution stopped; `kind` is a `TrapKind` whose `message` is the wording of the official tests. |
+| `GuestException` | An exception of the guest that no guest frame caught; see [[#Exceptions]]. |
 | `LinkException` | An import is missing (`unknown import`) or has another type (`incompatible import type`). |
 
 A host function that throws a `Trap` traps the guest with it; one that throws a `HostExit` (WASI's
-`proc_exit` throws `WasiExit`) stops the guest and reaches the caller of `invoke` unchanged; any
-other exception becomes a trap of kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
+`proc_exit` throws `WasiExit`) stops the guest and reaches the caller of `invoke` unchanged; one that
+throws a `GuestException` throws that exception into the guest, which can catch it; any other exception becomes a trap of kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
 usable, with whatever the guest wrote before it.
 
 `instantiate` expects a module that passed `validateModule`; it does not validate again.
+
+### Exceptions
+
+A guest throws an exception with a *tag* and the values the tag's type names; a `catch` clause names
+a tag and gets the values. Tags are compared by identity, so modules that catch each other's
+exceptions share one tag by import. The host takes part through three types:
+
+```kotlin
+val tag = store.tag(FunctionType(listOf(ValueType.I32), emptyList())) // or instance.export("tag") as TagInstance
+val parse = store.hostFunction(PARSE_TYPE) { args ->
+    val number = parse(args) ?: throw GuestException(store.exception(tag, listOf(Value.I32(ERROR_CODE))))
+    listOf(number)
+}
+try {
+    instance.invoke("main")
+} catch (uncaught: GuestException) {
+    if (uncaught.exception.tag === tag) println(uncaught.exception.arguments)
+}
+```
+
+| What happens in Kotlin code | What the guest sees |
+| --- | --- |
+| A host function throws `GuestException` | An exception it can catch with the tag, `catch_all` or not at all |
+| A host function throws any other exception | A trap of kind `HostFunction`. No clause catches it, `catch_all` included, so a bug in the host is never taken for an error the guest knows how to handle |
+| A host function throws a `Trap` or a `HostExit` (`proc_exit`) | The guest stops; no clause catches either |
+| `invoke` ends with a `GuestException` | Nobody caught the exception. In a host function it may be let through: a guest frame further out can then catch it |
+
+Traps are not exceptions: `catch_all` does not catch a division by zero or an exhausted stack.
+`throw_ref` of a null reference traps with `null exception reference`. A `GuestException` whose
+exception belongs to another store becomes a trap of kind `HostFunction`.
+
+Exception handling is always on. A module that does not use it pays nothing, and a `try_table` costs
+nothing until something is thrown. `return_call` out of a `try_table` leaves it first, so its clauses
+do not apply to the callee.
 
 ### Host deadlines
 
@@ -156,11 +198,24 @@ accept interruption requests. Test the native hand-off with `mise run check` on 
    the compiler computed, so the loop itself does no bounds checks of its own.
 7. **Traps.** Every trap is a Kotlin `Trap` exception thrown from the point of failure; it unwinds
    the interpreter, which is discarded.
-8. **Gas.** In a store with a gas limit, functions are compiled with a `gas n` instruction at the
+8. **Exceptions.** A `try_table` compiles to no instruction. Its clauses go to a table of the function:
+   the range of code positions they cover, the tag, the position to go on at and the register that
+   gets the first value. A throw looks the current position up in that table, inner blocks first,
+   then drops the frame and tries the caller at the position of its call, and so on. The operands
+   below the label are already in their own registers, so there is nothing else to restore. When the
+   last frame of the invocation is gone, a Kotlin `GuestException` carries the exception through the
+   host function or the native code that made the call, and the lookup goes on in the next
+   interpreter. An `exnref` is an index into a list of the store; when the list has grown large, the
+   entries that no frame, table or global refers to are reused, so a guest that catches exceptions in
+   an endless loop does not use up the host's memory. Registers have no types, so a number, or the
+   low half of a vector, that equals an index only keeps that entry longer. An exception keeps the
+   high halves of its vectors after the other values, as a call to the host does.
+9. **Tail calls.** The arguments move down to the frame's base and the callee takes its place.
+10. **Gas.** In a store with a gas limit, functions are compiled with a `gas n` instruction at the
    start of every straight-line run of code: the function entry, every loop header, every label a
    branch reaches, and the fall-through after every conditional branch. `n` is the number of Wasm
    instructions in the run. Unmetered stores get code without `gas`, so they do not pay for it.
-9. **Interruption.** In an interruptible store, functions are compiled with an `interrupt` instruction
+11. **Interruption.** In an interruptible store, functions are compiled with an `interrupt` instruction
    at the function entry and at every loop header, after the `gas` there if any: every execution that
    does not end passes one of them again and again. It costs no gas. Other stores get code without it.
 
@@ -187,11 +242,11 @@ one instance can mix both; see [[aot#Turning it on and off|aot.md]].
 
 ## Limits for guests
 
-A `Store` takes `StoreLimits` (decision 0005); the CLI has `kwa run --gas` and `--max-memory`
-([[usage#`kwa run`|usage]]).
+A `Store` takes `StoreLimits` (decision 0005); the CLI has `kwa run --gas`, `--max-memory`
+and `--max-table-elements` ([[usage#`kwa run`|usage]]).
 
 ```kotlin
-val store = Store(StoreLimits(maxMemoryBytes = 16L * PAGE_SIZE, gas = 1_000_000))
+val store = Store(StoreLimits(maxMemoryBytes = 16L * PAGE_SIZE, gas = 1_000_000, maxTableElements = 10_000))
 try {
     store.instantiate(module).invoke("main")
 } catch (trap: Trap) {
@@ -211,7 +266,16 @@ try {
   the specification allows. A cap below one page (64 KiB) still lets a one-page memory exist, with
   only that many bytes, as wasm3 does for small devices: `memory.size` reports one page, an access
   past the cap traps with `out of bounds memory access`, and the memory cannot grow.
-- Both default to no limit. Without gas, a guest that loops forever runs until the host interrupts
+- **Tables.** `maxTableElements` caps the elements of all tables of the store together, because a
+  module may declare many tables. A table that would start past the cap fails to instantiate with
+  `resource limit exceeded`; `table.grow` past it returns -1, as the specification allows, and
+  leaves the count unchanged. Tables that the host makes with `Store.table` count too. Elements
+  stay counted as long as the store lives, also after a failed instantiation.
+- **Native code.** The memory and table caps hold there as well, because both kinds of growth go
+  through the store. Native code neither counts gas nor checks for interruption, so `instantiate`
+  refuses precompiled code in a store with `gas` or `interruptible`: a limit that is set always
+  holds. Run an untrusted guest in the interpreter when it must be stoppable ([[aot#Limitations|aot]]).
+- All default to no limit. Without gas, a guest that loops forever runs until the host interrupts
   it ([[#Host deadlines|Host deadlines]]), or forever.
 
 ## Tests
@@ -228,15 +292,23 @@ try {
   32-bit and too-large `i64` constants and masked shift amounts. `LimitsTest` pins the gas charge
   of straight code, loops and fused compare-and-branch, the `out of gas` trap and refill, that
   metered and unmetered code compute the same, where an interruptible store gets its checkpoints, and
-  the memory cap, including a sub-page memory. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
-  interrupts a loop without calls and a call blocked in the host.
-  CLI tests for `run` (with `--gas` and `--max-memory`) and `script` are in
+  the memory cap, including a sub-page memory, and the table cap: a guest that grows a table without
+  end stops at it, and two instances share it. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
+  interrupts a loop without calls and a call blocked in the host. `ExceptionsTest` covers exceptions
+  and tail calls: which clause wins, what stays on the stack, frames dropped across functions, host
+  functions and nested invocations, what a clause must not catch (traps, `HostExit`, other Kotlin
+  exceptions), tags linked by type and compared by identity, `exnref` values in tables, globals and
+  the host's hands, the reuse of their entries, and a million tail calls in one frame. `VectorTest` covers what moves a
+  vector around in the engine, and `VectorExceptionsTest` the same for exceptions, tail calls and the
+  host's side of both.
+  CLI tests for `run` (with `--gas`, `--max-memory` and `--max-table-elements`) and `script` are in
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
-  stack exhaustion, a missing import and a bad argument; and on `testdata/bench.wasm`, the
+  stack exhaustion, a missing import and a bad argument; on `testdata/exceptions.wasm`: a caught and an
+  uncaught exception; and on `testdata/bench.wasm`, the
   [[#Speed|speed]] fixture, with small inputs.
 - `scripts/spec.py` runs every executing command of the official core tests (`assert_return`,
-  `assert_trap`, `assert_exhaustion`, `assert_unlinkable`, `assert_uninstantiable`, `action`,
+  `assert_trap`, `assert_exhaustion`, `assert_exception`, `assert_unlinkable`, `assert_uninstantiable`, `action`,
   `register`) and prints pass and fail counts per script; see [[usage#Official core tests|usage]].
 
 ```sh
@@ -316,7 +388,7 @@ comparison, is in [[aot#Speed|aot.md]].
 | Limit | Value | Constant |
 | --- | --- | --- |
 | Pages in one memory | 32767 (just under 2 GiB): a Kotlin array holds fewer than 2^31 bytes. A module whose memory starts larger fails to instantiate with `resource limit exceeded`; `memory.grow` past it returns -1. | `MAX_MEMORY_PAGES` |
-| Elements in one table | 10 000 000 | `MAX_TABLE_ELEMENTS` |
+| Elements in one table | 10 000 000; a store can set less for all its tables with `maxTableElements` | `MAX_TABLE_ELEMENTS` |
 | Nested guest calls in one invocation | 100 000, then `call stack exhausted` | `MAX_CALL_DEPTH` |
 | Value stack of one invocation | 4 Mi slots (32 MiB, twice that with vectors), then `call stack exhausted`. A function whose parameters and declared locals alone exceed it traps the same way when it is first called, before its locals are expanded | `MAX_STACK_SLOTS` |
 | Host functions re-entering the engine | 100 nested invocations | `MAX_NESTED_INVOCATIONS` |
@@ -327,7 +399,7 @@ Other limits:
 - Vector instructions run lane by lane, without host SIMD, and are not compiled ahead of time. Relaxed SIMD
   is not supported.
 - Gas counts Wasm instructions, not time. A time limit needs a watchdog thread of the embedder
-  ([[#Host deadlines|Host deadlines]]); there is no built-in deadline and no cap on tables (task T16).
+  ([[#Host deadlines|Host deadlines]]); there is no built-in deadline.
 - One thread. A `Store` must not be used from two threads at once, except for `interrupt()`.
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).

@@ -32,6 +32,9 @@ private const val I64_SHIFT_MASK = 63
 private const val TRUE = 1L
 private const val FALSE = 0L
 
+/** Not a code position: a tail call out of the entry frame has returned, and the results are in place. */
+private const val FINISHED = -1
+
 private val EMPTY_SEGMENT = LongArray(0)
 private val EMPTY_DATA = ByteArray(0)
 
@@ -76,7 +79,13 @@ internal class Interpreter(
         ensureStack(arguments.size.toLong())
         setSlots(0, entry.type.parameters, arguments)
         enter(entry, 0, 0)
-        execute()
+        store.interpreters += this
+        try {
+            store.exceptions.collectIfCrowded()
+            execute()
+        } finally {
+            store.interpreters.removeAt(store.interpreters.lastIndex)
+        }
         return slots(0, entry.type.results)
     }
 
@@ -106,6 +115,11 @@ internal class Interpreter(
         if (high.size < stack.size) high = high.copyOf(stack.size)
     }
 
+    /** Every register of every active frame. */
+    fun forEachSlot(action: (Long) -> Unit) {
+        for (at in 0 until fp + compiled.frameSize) action(stack[at])
+    }
+
     private fun ensureStack(needed: Long) {
         if (needed > MAX_STACK_SLOTS) throw Trap(TrapKind.CallStackExhausted, "the value stack is full")
         if (needed > stack.size) {
@@ -124,15 +138,6 @@ internal class Interpreter(
         returnPc: Int,
     ) {
         if (frameTop == MAX_CALL_DEPTH) throw Trap(TrapKind.CallStackExhausted, "more than $MAX_CALL_DEPTH nested calls")
-        val code = callee.code
-        ensureStack(base.toLong() + code.frameSize)
-        code.frameInit.copyInto(stack, base + code.parameterCount)
-        if (code.vectors) {
-            ensureHigh()
-            val locals = base + code.parameterCount
-            high.fill(0L, locals, locals + code.frameInit.size)
-        }
-
         if (frameTop == frameFunction.size) {
             val size = frameTop * GROWTH_FACTOR
             frameFunction = frameFunction.copyOf(size)
@@ -142,8 +147,23 @@ internal class Interpreter(
         frameFunction[frameTop] = function
         framePc[frameTop] = returnPc
         frameBase[frameTop] = fp
+        begin(callee, base)
         frameTop++
+    }
 
+    /** Makes [callee], whose arguments start at slot [base], the running frame. */
+    private fun begin(
+        callee: WasmFunction,
+        base: Int,
+    ) {
+        val code = callee.code
+        ensureStack(base.toLong() + code.frameSize)
+        code.frameInit.copyInto(stack, base + code.parameterCount)
+        if (code.vectors) {
+            ensureHigh()
+            val locals = base + code.parameterCount
+            high.fill(0L, locals, locals + code.frameInit.size)
+        }
         function = callee
         compiled = code
         instance = callee.instance
@@ -170,26 +190,144 @@ internal class Interpreter(
         callee: FunctionInstance,
         base: Int,
         returnPc: Int,
-    ): Int =
+    ): Int {
+        if (callee is WasmFunction && callee.native == null) {
+            enter(callee, base, returnPc)
+            return 0
+        }
+        try {
+            callOutside(callee, base)
+        } catch (thrown: GuestException) {
+            return unwind(thrown.exception, returnPc - 1)
+        }
+        // The results are in registers of the running frame, so an `exnref` among them is found.
+        store.exceptions.collectIfCrowded()
+        return returnPc
+    }
+
+    /** Calls [callee], a host function or one with native code, with the arguments and results at slot [base]. */
+    private fun callOutside(
+        callee: FunctionInstance,
+        base: Int,
+    ) {
+        val arguments = slots(base, callee.type.parameters)
         when (callee) {
             is WasmFunction -> {
-                val native = callee.native
-                if (native == null) {
-                    enter(callee, base, returnPc)
-                    0
-                } else {
-                    native.call(stack.copyOfRange(base, base + callee.type.parameters.size)).copyInto(stack, base)
-                    returnPc
-                }
+                setSlots(base, callee.type.results, callee.native!!.call(arguments))
             }
 
             is HostFunction -> {
-                setSlots(base, callee.type.results, store.callHost(callee, slots(base, callee.type.parameters)))
+                setSlots(base, callee.type.results, store.callHost(callee, arguments))
                 // The host may have blocked past the embedder's deadline.
                 store.checkInterruption()
-                returnPc
             }
         }
+    }
+
+    /** The function that `call_indirect` or `return_call_indirect` calls. */
+    private fun indirectCallee(
+        type: Int,
+        table: Int,
+        element: Int,
+    ): FunctionInstance {
+        val elements = instance.tables[table].elements
+        if (element.toUnsignedLong() >= elements.size) throw Trap(TrapKind.UndefinedElement)
+        val reference = elements[element]
+        if (reference == NULL_REFERENCE) throw Trap(TrapKind.UninitializedElement)
+        val callee = store.functions[reference.toInt()]
+        if (callee.type != instance.module.types[type]) throw Trap(TrapKind.IndirectCallTypeMismatch)
+        return callee
+    }
+
+    /**
+     * An instruction that leaves the running frame without returning from it: a throw or a tail
+     * call. Returns where execution continues, or [FINISHED].
+     */
+    private fun leaveFrame(
+        op: Int,
+        code: IntArray,
+        pc: Int,
+    ): Int =
+        when (op) {
+            OP_THROW -> {
+                val tag = instance.tags[code[pc + 1]]
+                unwind(newException(tag, slots(fp + code[pc + 2], tag.type.parameters)), pc)
+            }
+
+            OP_THROW_REF -> {
+                val reference = stack[fp + code[pc + 1]]
+                unwind(store.exceptions[reference] ?: throw Trap(TrapKind.NullExceptionReference), pc)
+            }
+
+            OP_RETURN_CALL -> {
+                tailCall(instance.functions[code[pc + 1]], fp + code[pc + 2])
+            }
+
+            else -> {
+                val callee = indirectCallee(code[pc + 1], code[pc + 2], stack[fp + code[pc + 3]].toInt())
+                tailCall(callee, fp + code[pc + 4])
+            }
+        }
+
+    /** Calls [callee], whose arguments start at slot [from], in place of the running frame. */
+    private fun tailCall(
+        callee: FunctionInstance,
+        from: Int,
+    ): Int {
+        val base = fp
+        val end = from + callee.type.parameters.size
+        stack.copyInto(stack, base, from, end)
+        // The running frame made the arguments, so if a vector is among them, it has high halves.
+        if (compiled.vectors) high.copyInto(high, base, from, end)
+        if (callee is WasmFunction && callee.native == null) {
+            begin(callee, base)
+            return 0
+        }
+        // The running frame is gone before the call, so that its catch clauses do not apply to it.
+        if (leave()) return call(callee, base, framePc[frameTop])
+        callOutside(callee, base)
+        return FINISHED
+    }
+
+    /**
+     * Throws [exception] at code position [at]: drops frames until one has a catch clause for it, and
+     * returns where that clause goes on, with the exception's values in place. Throws a
+     * [GuestException] when no frame of this invocation catches it.
+     */
+    private fun unwind(
+        exception: ExceptionInstance,
+        at: Int,
+    ): Int {
+        var pc = at
+        while (true) {
+            for (handler in compiled.handlers) {
+                val covers = pc >= handler.from && pc < handler.to
+                if (!covers || (handler.tag != null && instance.tags[handler.tag] !== exception.tag)) continue
+                deliver(exception, handler)
+                return handler.target
+            }
+            if (!leave()) throw GuestException(exception)
+            // A caller's frame stands inside its call instruction, whose last position is the one before the return.
+            pc = framePc[frameTop] - 1
+        }
+    }
+
+    private fun deliver(
+        exception: ExceptionInstance,
+        handler: ExceptionHandler,
+    ) {
+        store.exceptions.collectIfCrowded()
+        var to = fp + handler.destination
+        if (handler.tag != null) {
+            val types = exception.tag.type.parameters
+            for (index in types.indices) {
+                stack[to] = exception.slot(index)
+                if (types[index] == ValueType.V128) high[to] = exception.high(index)
+                to++
+            }
+        }
+        if (handler.withReference) stack[to] = store.exceptions.slotOf(exception)
+    }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun execute() {
@@ -250,16 +388,18 @@ internal class Interpreter(
                 }
 
                 OP_CALL_INDIRECT -> {
-                    val expected = instance.module.types[code[pc + 1]]
-                    val table = instance.tables[code[pc + 2]]
-                    val index = regs[fp + code[pc + 3]].toInt()
-                    if (index.toUnsignedLong() >= table.elements.size) throw Trap(TrapKind.UndefinedElement)
-                    val reference = table.elements[index]
-                    if (reference == NULL_REFERENCE) throw Trap(TrapKind.UninitializedElement)
-                    val callee = store.functions[reference.toInt()]
-                    if (callee.type != expected) throw Trap(TrapKind.IndirectCallTypeMismatch)
+                    val callee = indirectCallee(code[pc + 1], code[pc + 2], regs[fp + code[pc + 3]].toInt())
                     this.fp = fp
                     pc = call(callee, fp + code[pc + 4], pc + 5)
+                    code = compiled.code
+                    regs = stack
+                    fp = this.fp
+                }
+
+                OP_THROW, OP_THROW_REF, OP_RETURN_CALL, OP_RETURN_CALL_INDIRECT -> {
+                    this.fp = fp
+                    pc = leaveFrame(op, code, pc)
+                    if (pc == FINISHED) return
                     code = compiled.code
                     regs = stack
                     fp = this.fp

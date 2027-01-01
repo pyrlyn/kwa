@@ -49,7 +49,7 @@ internal class WasmFunction(
 }
 
 /**
- * An instantiated module: the module plus the function, table, memory and global instances its
+ * An instantiated module: the module plus the function, table, memory, global and tag instances its
  * index spaces resolve to.
  */
 public class ModuleInstance internal constructor(
@@ -60,6 +60,7 @@ public class ModuleInstance internal constructor(
     internal val tables = ArrayList<TableInstance>()
     internal val memories = ArrayList<MemoryInstance>()
     internal val globals = ArrayList<GlobalInstance>()
+    internal val tags = ArrayList<TagInstance>()
 
     /** The items of each element segment; null once the segment is dropped. */
     internal lateinit var elements: Array<LongArray?>
@@ -93,6 +94,7 @@ public class ModuleInstance internal constructor(
                     ExternalKind.Table -> tables[index]
                     ExternalKind.Memory -> memories[index]
                     ExternalKind.Global -> globals[index]
+                    ExternalKind.Tag -> tags[index]
                 }
         }
     }
@@ -100,20 +102,22 @@ public class ModuleInstance internal constructor(
 
 /**
  * Instantiates a validated [module] in this store, in the order of the specification: resolve
- * and check the imports, allocate the functions, globals, tables and memories, apply the active
+ * and check the imports, allocate the functions, globals, tables, memories and tags, apply the active
  * element segments, then the active data segments, then run the start function.
  *
  * Throws [LinkException] if an import is missing or has the wrong type, and [Trap] if a segment
- * does not fit or the start function traps. As in the specification, what was written before the
- * failure stays written, including into imported tables and memories.
+ * does not fit or the start function traps ([GuestException] if that throws). As in the
+ * specification, what was written before the failure stays written, including into imported tables
+ * and memories.
  *
  * The module must have passed [kwa.validation.validateModule]; an invalid one has undefined results.
  *
  * With [precompiled] (loaded by [kwa.execution.aot.loadArtifact] from an artifact of this very
  * [module]) the functions it covers run as native code; the others run in the interpreter.
  * Native code neither meters gas nor checks for interruption, so a store with [StoreLimits.gas]
- * or [StoreLimits.interruptible] refuses [precompiled]. The memory cap of [StoreLimits.maxMemoryBytes]
- * applies, as `memory.grow` goes through the store.
+ * or [StoreLimits.interruptible] refuses [precompiled]. The caps of
+ * [StoreLimits.maxMemoryBytes] and [StoreLimits.maxTableElements] apply, as `memory.grow` and
+ * `table.grow` go through the store.
  */
 public fun Store.instantiate(
     module: Module,
@@ -139,6 +143,7 @@ public fun Store.instantiate(
         instance.tables += table
     }
     for (type in module.memories) instance.memories += MemoryInstance(this, type.limits)
+    for (tag in module.tags) instance.tags += TagInstance(this, module.types[tag.typeIndex.toInt()])
     precompiled?.bind(instance)?.forEach { (index, native) -> (instance.functions[index] as WasmFunction).native = native }
     instance.addExports()
 
@@ -245,6 +250,16 @@ private fun Store.link(
                     incompatible("expected a global ${descriptor.type}, got ${global.type}")
                 }
                 instance.globals += global
+            }
+
+            is ImportDescriptor.Tag -> {
+                val tag = extern as? TagInstance ?: incompatible("expected a tag")
+                if (tag.store !== this) incompatible("the tag belongs to another store")
+                val expected = instance.module.types[descriptor.type.typeIndex.toInt()]
+                if (tag.type != expected) {
+                    incompatible("expected a tag ${describe(expected)}, got ${describe(tag.type)}")
+                }
+                instance.tags += tag
             }
         }
     }

@@ -1,6 +1,7 @@
 package kwa.binary
 
 import kwa.module.BlockType
+import kwa.module.CatchClause
 import kwa.module.Instruction
 import kwa.module.LaneAccessOp
 import kwa.module.LaneOp
@@ -22,11 +23,15 @@ private val PLAIN: Array<Instruction?> =
         table[OP_DROP] = Instruction.Drop
         table[OP_SELECT] = Instruction.Select
         table[OP_REF_IS_NULL] = Instruction.RefIsNull
+        table[OP_THROW_REF] = Instruction.ThrowRef
         NumericOp.entries.filterNot { it.prefixed }.forEach { table[it.opcode] = Instruction.Numeric(it) }
     }
 
 private val SATURATING_TRUNCATIONS: Map<UInt, Instruction> =
     NumericOp.entries.filter { it.prefixed }.associate { it.opcode.toUInt() to Instruction.Numeric(it) }
+
+private val LEGACY_EXCEPTION_OPCODES =
+    setOf(OP_LEGACY_TRY, OP_LEGACY_CATCH, OP_LEGACY_RETHROW, OP_LEGACY_DELEGATE, OP_LEGACY_CATCH_ALL)
 
 private val LOADS: Map<Int, LoadOp> = LoadOp.entries.associateBy { it.opcode }
 private val STORES: Map<Int, StoreOp> = StoreOp.entries.associateBy { it.opcode }
@@ -70,6 +75,10 @@ internal fun ByteReader.readExpression(dataCountKnown: Boolean = true): List<Ins
                 OP_BLOCK -> Instruction.Block(readBlockType()).also { mayTakeElse += false }
                 OP_LOOP -> Instruction.Loop(readBlockType()).also { mayTakeElse += false }
                 OP_IF -> Instruction.If(readBlockType()).also { mayTakeElse += true }
+                OP_TRY_TABLE ->
+                    Instruction
+                        .TryTable(readBlockType(), readVector("catch clauses") { readCatchClause() })
+                        .also { mayTakeElse += false }
                 else -> readInstruction(opcode, at, dataCountKnown)
             }
     }
@@ -90,6 +99,17 @@ private fun ByteReader.readBlockType(): BlockType {
     val index = readS33()
     if (index < 0) fail(DecodeError.InvalidBlockType, "malformed block type", at)
     return BlockType.Function(index.toUInt())
+}
+
+private fun ByteReader.readCatchClause(): CatchClause {
+    val at = offset
+    return when (val form = readByte()) {
+        CATCH -> CatchClause(tag = readU32(), withReference = false, label = readU32())
+        CATCH_REF -> CatchClause(tag = readU32(), withReference = true, label = readU32())
+        CATCH_ALL -> CatchClause(tag = null, withReference = false, label = readU32())
+        CATCH_ALL_REF -> CatchClause(tag = null, withReference = true, label = readU32())
+        else -> fail(DecodeError.InvalidCatchClause, "malformed catch clause ${hex(form)}", at)
+    }
 }
 
 private fun ByteReader.readReservedZero() {
@@ -119,6 +139,16 @@ private fun ByteReader.readInstruction(
         OP_BR_TABLE -> Instruction.BrTable(labels = readVector("branch targets") { readU32() }, default = readU32())
         OP_CALL -> Instruction.Call(readU32())
         OP_CALL_INDIRECT -> Instruction.CallIndirect(type = readU32(), table = readU32())
+        OP_RETURN_CALL -> Instruction.ReturnCall(readU32())
+        OP_RETURN_CALL_INDIRECT -> Instruction.ReturnCallIndirect(type = readU32(), table = readU32())
+        OP_THROW -> Instruction.Throw(readU32())
+        in LEGACY_EXCEPTION_OPCODES ->
+            fail(
+                DecodeError.InvalidOpcode,
+                "illegal opcode ${hex(opcode)}: " +
+                    "the legacy exception handling encoding is not supported, only try_table",
+                at,
+            )
         OP_SELECT_TYPED -> Instruction.SelectTyped(readVector("select types") { readValueType() })
         OP_LOCAL_GET -> Instruction.LocalGet(readU32())
         OP_LOCAL_SET -> Instruction.LocalSet(readU32())

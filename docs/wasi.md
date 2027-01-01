@@ -32,7 +32,7 @@ $ kwa run --dir ./data::/data --env GREETING=hello guest.wasm -- /data a b
   `HOST` taken at start. The guest can read and write it freely; nothing reaches the disk, and
   everything is discarded at exit.
 - `--env KEY=VALUE` adds an environment variable; the guest sees no other variable of the host.
-- `--gas` and `--max-memory` apply to WASI programs too ([[usage#`kwa run`|usage]]).
+- `--gas`, `--max-memory` and `--max-table-elements` apply to WASI programs too ([[usage#`kwa run`|usage]]).
 
 A usage error (a bad option, a missing host directory) exits with 2, a module that does not link
 or has no `_start` with 1, a trap with 1, and otherwise the guest's own status. The guest's standard
@@ -187,7 +187,9 @@ and the Rust guest's output is identical to Wasmtime's.
 - `MemoryFileSystem` keeps each file in one array, so a file is at most about 2 GiB; times come
   from the clock it is given (0 when none is).
 - The Windows runtime supports host clocks and system randomness. Host files, standard streams
-  and the CLI remain unsupported.
+  and the CLI remain unsupported. The common code already has the check that a Windows file system
+  needs for each path component (`checkWindowsName`: no `\`, `:` or device names, no dot or space at
+  the end); nothing calls it yet.
 
 ## Preview 2, the Component Model and `wasi:http`
 

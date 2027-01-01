@@ -13,6 +13,7 @@ public enum class ValidationError {
     UnknownLabel,
     UnknownElementSegment,
     UnknownDataSegment,
+    UnknownTag,
 
     /** A minimum above its maximum. */
     InvalidLimits,

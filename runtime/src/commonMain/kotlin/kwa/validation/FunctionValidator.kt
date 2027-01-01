@@ -1,6 +1,7 @@
 package kwa.validation
 
 import kwa.module.BlockType
+import kwa.module.CatchClause
 import kwa.module.ElementSegment
 import kwa.module.FunctionBody
 import kwa.module.FunctionType
@@ -29,7 +30,7 @@ private val NO_TYPES: List<ValueType> = emptyList()
 private val EMPTY_BLOCK = FunctionType(NO_TYPES, NO_TYPES)
 private val SINGLE_RESULT_BLOCKS: List<FunctionType> = ValueType.entries.map { FunctionType(NO_TYPES, listOf(it)) }
 
-private enum class FrameKind { Function, Block, Loop, If, Else }
+private enum class FrameKind { Function, Block, Loop, If, Else, TryTable }
 
 /** An open block: its type, and where on the operand stack its operands begin. */
 private class Frame(
@@ -282,6 +283,19 @@ internal class FunctionValidator(
                 pop(ValueType.I32)
                 enter(FrameKind.If, type)
             }
+            is Instruction.TryTable -> {
+                val type = blockType(instruction.type)
+                instruction.catches.forEach { checkCatch(it) }
+                enter(FrameKind.TryTable, type)
+            }
+            is Instruction.Throw -> {
+                popAll(tag(instruction.tag))
+                markUnreachable()
+            }
+            Instruction.ThrowRef -> {
+                pop(ValueType.ExnRef)
+                markUnreachable()
+            }
             Instruction.Else -> {
                 if (frames.last().kind != FrameKind.If) fail(ValidationError.InvalidStructure, "else outside an if")
                 pushFrame(FrameKind.Else, popFrame().type)
@@ -304,13 +318,17 @@ internal class FunctionValidator(
                 markUnreachable()
             }
             is Instruction.Call -> {
-                val type =
-                    module.functionType(instruction.function)
-                        ?: fail(ValidationError.UnknownFunction, "unknown function ${instruction.function}")
+                val type = callee(instruction.function)
                 popAll(type.parameters)
                 pushAll(type.results)
             }
-            is Instruction.CallIndirect -> checkCallIndirect(instruction)
+            is Instruction.CallIndirect -> {
+                val type = indirectCallee(instruction.type, instruction.table)
+                popAll(type.parameters)
+                pushAll(type.results)
+            }
+            is Instruction.ReturnCall -> checkTailCall(callee(instruction.function))
+            is Instruction.ReturnCallIndirect -> checkTailCall(indirectCallee(instruction.type, instruction.table))
             is Instruction.RefNull -> {
                 if (!instruction.type.isReference) {
                     fail(ValidationError.InvalidStructure, "${instruction.type.text} is not a reference type")
@@ -512,18 +530,46 @@ internal class FunctionValidator(
         markUnreachable()
     }
 
-    private fun checkCallIndirect(instruction: Instruction.CallIndirect) {
-        val table = table(instruction.table)
-        if (table.elementType != ValueType.FuncRef) {
-            fail(ValidationError.TypeMismatch, "type mismatch: table ${instruction.table} does not hold functions")
+    private fun callee(index: UInt): FunctionType =
+        module.functionType(index) ?: fail(ValidationError.UnknownFunction, "unknown function $index")
+
+    /** The type of a call through [tableIndex]; pops the index into the table. */
+    private fun indirectCallee(
+        typeIndex: UInt,
+        tableIndex: UInt,
+    ): FunctionType {
+        if (table(tableIndex).elementType != ValueType.FuncRef) {
+            fail(ValidationError.TypeMismatch, "type mismatch: table $tableIndex does not hold functions")
         }
-        val type = module.types.at(instruction.type) ?: fail(
-            ValidationError.UnknownType,
-            "unknown type ${instruction.type}",
-        )
+        val type = module.types.at(typeIndex) ?: fail(ValidationError.UnknownType, "unknown type $typeIndex")
         pop(ValueType.I32)
+        return type
+    }
+
+    /** The callee returns to this function's caller, so it must return what this function does. */
+    private fun checkTailCall(type: FunctionType) {
+        if (type.results != results) {
+            fail(ValidationError.TypeMismatch, "type mismatch: a tail call to a function with other results")
+        }
         popAll(type.parameters)
-        pushAll(type.results)
+        markUnreachable()
+    }
+
+    private fun tag(index: UInt): List<ValueType> =
+        module.tagType(index)?.parameters ?: fail(ValidationError.UnknownTag, "unknown tag $index")
+
+    /** Checks a clause before its `try_table` is entered: its label counts from outside the block. */
+    private fun checkCatch(clause: CatchClause) {
+        val values = clause.tag?.let { tag(it) } ?: NO_TYPES
+        val supplied = if (clause.withReference) values + ValueType.ExnRef else values
+        val taken = label(clause.label)
+        if (taken != supplied) {
+            fail(
+                ValidationError.TypeMismatch,
+                "type mismatch: a catch clause supplies [${supplied.joinToString(" ") { it.text }}], " +
+                    "label ${clause.label} takes [${taken.joinToString(" ") { it.text }}]",
+            )
+        }
     }
 
     private fun checkSelect() {

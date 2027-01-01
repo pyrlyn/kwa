@@ -1,5 +1,6 @@
 package kwa.cli
 
+import kwa.execution.Value
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -71,6 +72,28 @@ private val MEMORY_MODULE =
         bytes(0x07, 0x08, 0x01, 0x04, 0x73, 0x69, 0x7A, 0x65, 0x00, 0x00) + // export "size"
         bytes(0x0A, 0x06, 0x01, 0x04, 0x00, 0x3F, 0x00, 0x0B) // code
 
+/** testdata/exceptions.wasm: "double" throws a negative argument, "guard" catches it. */
+private val EXCEPTIONS_MODULE =
+    HEADER +
+        bytes(0x01, 0x0A, 0x02, 0x60, 0x01, 0x7F, 0x00, 0x60, 0x01, 0x7F, 0x01, 0x7F) + // type
+        bytes(0x03, 0x05, 0x04, 0x01, 0x01, 0x01, 0x01) + // function
+        bytes(0x0D, 0x03, 0x01, 0x00, 0x00) + // tag
+        bytes(0x07, 0x25, 0x04, 0x08, 0x6E, 0x65, 0x67, 0x61, 0x74, 0x69, 0x76, 0x65, 0x04, 0x00, 0x06, 0x64, 0x6F, 0x75) +
+        bytes(0x62, 0x6C, 0x65, 0x00, 0x01, 0x05, 0x67, 0x75, 0x61, 0x72, 0x64, 0x00, 0x02, 0x05, 0x6F, 0x75, 0x74, 0x65) +
+        bytes(0x72, 0x00, 0x03) + // export
+        bytes(0x0A, 0x34, 0x04, 0x10, 0x00, 0x20, 0x00, 0x41, 0x00, 0x48, 0x04, 0x40, 0x20, 0x00, 0x08, 0x00, 0x0B, 0x20) +
+        bytes(0x00, 0x0B, 0x09, 0x00, 0x20, 0x00, 0x10, 0x00, 0x41, 0x02, 0x6C, 0x0B, 0x0D, 0x00, 0x1F, 0x7F, 0x01, 0x00) +
+        bytes(0x00, 0x00, 0x20, 0x00, 0x10, 0x01, 0x0B, 0x0B, 0x09, 0x00, 0x20, 0x00, 0x10, 0x02, 0x41, 0x01, 0x6A, 0x0B) // code
+
+/** `(table 2 funcref) (func (export "grow") (result i32) (table.grow (ref.null func) (i32.const 1)))`. */
+private val TABLE_MODULE =
+    HEADER +
+        bytes(0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F) + // type
+        bytes(0x03, 0x02, 0x01, 0x00) + // function
+        bytes(0x04, 0x04, 0x01, 0x70, 0x00, 0x02) + // table
+        bytes(0x07, 0x08, 0x01, 0x04, 0x67, 0x72, 0x6F, 0x77, 0x00, 0x00) + // export "grow"
+        bytes(0x0A, 0x0B, 0x01, 0x09, 0x00, 0xD0, 0x70, 0x41, 0x01, 0xFC, 0x0F, 0x00, 0x0B) // code
+
 private const val BYTE_MASK = 0xFF
 private const val HEX_RADIX = 16
 private const val HEX_DIGITS_PER_BYTE = 2
@@ -98,11 +121,30 @@ class RunTest {
     }
 
     @Test
+    fun printedDoublesReadBackAsTheSameNumber() {
+        // Kotlin/Native writes the first four as the text of a neighbouring double.
+        val values =
+            listOf(1.8446744073709552E19, -1.8446744073709552E19, 1.0659821088026479E18, 8.0779356694631609E-28) +
+                listOf(1.5, -0.0, 1e10, Double.MAX_VALUE, Double.MIN_VALUE, Double.POSITIVE_INFINITY, Double.NaN)
+        for (value in values) assertEquals(value.toBits(), formatResult(Value.f64(value)).toDouble().toBits())
+    }
+
+    @Test
     fun runReportsTraps() {
         val io = RecordingIo(mapOf("trap.wasm" to TRAP_MODULE))
         assertEquals(EXIT_FAILURE, runCli(listOf("run", "trap.wasm", "trap"), io))
         assertEquals(listOf("kwa: trap.wasm: trap: unreachable"), io.err)
         assertTrue(io.out.isEmpty())
+    }
+
+    @Test
+    fun runReportsExceptionsNobodyCatches() {
+        val io = RecordingIo(mapOf("e.wasm" to EXCEPTIONS_MODULE))
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "e.wasm", "double", "-4"), io))
+        assertEquals(listOf("kwa: e.wasm: uncaught exception: -4"), io.err)
+        assertTrue(io.out.isEmpty())
+        assertEquals(EXIT_OK, runCli(listOf("run", "e.wasm", "guard", "-4"), io))
+        assertEquals(listOf("-4"), io.out)
     }
 
     @Test
@@ -169,6 +211,43 @@ class RunTest {
     }
 
     @Test
+    fun scriptTellsExceptionsFromTrapsAndResults() {
+        val double = "invoke - ${hex("double")}"
+        val script =
+            listOf(
+                "module 1 - ${hex("e.wasm")}",
+                "assert_exception 2 $double i32:4294967292",
+                "assert_exception 3 $double i32:4",
+                "assert_return 4 $double i32:4294967292 = i32:0",
+                "assert_trap 5 $double i32:4294967292 = ${hex("unreachable")}",
+                "module 6 - ${hex("trap.wasm")}",
+                "assert_exception 7 invoke - ${hex("trap")}",
+            ).joinToString("\n")
+        val files = mapOf("s" to script.encodeToByteArray(), "e.wasm" to EXCEPTIONS_MODULE, "trap.wasm" to TRAP_MODULE)
+        val io = RecordingIo(files)
+        assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))
+        assertEquals(
+            listOf(
+                "1 ok",
+                "2 ok",
+                "3 fail expected an exception, got i32:8",
+                "4 fail unexpected exception: uncaught exception",
+                "5 fail unexpected exception: uncaught exception",
+                "6 ok",
+                "7 fail unexpected trap: unreachable",
+            ),
+            io.out,
+        )
+    }
+
+    @Test
+    fun inspectPrintsTheTypeOfATag() {
+        val io = RecordingIo(mapOf("e.wasm" to EXCEPTIONS_MODULE))
+        assertEquals(EXIT_OK, runCli(listOf("inspect", "e.wasm"), io))
+        assertEquals("tag \"negative\" (param i32)", io.out.first())
+    }
+
+    @Test
     fun scriptPassesAndComparesVectorsLaneByLane() {
         // `(func (export "v") (param v128) (result v128) local.get 0)`
         val identity =
@@ -224,12 +303,27 @@ class RunTest {
     }
 
     @Test
+    fun maxTableElementsRefusesALargerTableAndStopsGrowth() {
+        val files = mapOf("table.wasm" to TABLE_MODULE)
+        val small = RecordingIo(files)
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "--max-table-elements", "1", "table.wasm", "grow"), small))
+        assertContains(small.err.single(), "resource limit")
+        for ((cap, result) in listOf("2" to "-1", "3" to "2")) {
+            val io = RecordingIo(files)
+            assertEquals(EXIT_OK, runCli(listOf("run", "--max-table-elements", cap, "table.wasm", "grow"), io), "${io.err}")
+            assertEquals(listOf(result), io.out, "cap $cap")
+        }
+    }
+
+    @Test
     fun badRunOptionsAreUsageErrors() {
         for (args in listOf(
             listOf("run", "--gas"),
             listOf("run", "--gas", "lots", "add.wasm", "add"),
             listOf("run", "--gas", "-1", "add.wasm", "add"),
             listOf("run", "--gas", "1", "--gas", "2", "add.wasm", "add"),
+            listOf("run", "--max-table-elements", "-1", "add.wasm", "add"),
+            listOf("run", "--max-table-elements", "1", "--max-table-elements", "2", "add.wasm", "add"),
             listOf("run", "--fuel", "1", "add.wasm", "add"),
             // Without an export the module runs as a WASI command; with no module at all it is a usage error.
             listOf("run", "--gas", "1"),

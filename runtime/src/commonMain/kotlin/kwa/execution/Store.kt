@@ -29,7 +29,7 @@ public const val MAX_TABLE_ELEMENTS: Int = 10_000_000
 /** The specification bounds a table by a u32 size. */
 internal const val MAX_SPEC_TABLE_ELEMENTS: Long = 0xFFFF_FFFFL
 
-/** The slot value of a null reference, `ref.null func` or `ref.null extern`. */
+/** The slot value of a null reference: `ref.null func`, `ref.null extern` or `ref.null exn`. */
 internal const val NULL_REFERENCE: Long = -1L
 
 internal const val U32_MASK: Long = 0xFFFF_FFFFL
@@ -39,7 +39,7 @@ private const val INTERRUPT_RUNNING = 1
 private const val INTERRUPT_REQUESTED = 2
 
 /**
- * Everything a set of instances can share: function, table, memory and global instances. A
+ * Everything a set of instances can share: function, table, memory, global and tag instances. A
  * reference value is only meaningful inside the store that made it, so instances that link
  * against each other must live in one store. Only [interrupt] is safe to call from another thread.
  */
@@ -65,6 +65,17 @@ public class Store(
             gasLeft = value
         }
 
+    /** The elements in all tables of the store, for [StoreLimits.maxTableElements]. */
+    private var tableElements: Long = 0
+
+    /** Counts [count] more table elements, or returns false and counts nothing when they pass the cap. */
+    internal fun claimTableElements(count: Long): Boolean {
+        val claimed = tableElements + count
+        if (claimed > (limits.maxTableElements ?: Long.MAX_VALUE)) return false
+        tableElements = claimed
+        return true
+    }
+
     private val interruption = if (limits.interruptible) AtomicInt(INTERRUPT_IDLE) else null
 
     /**
@@ -87,6 +98,10 @@ public class Store(
 
     internal val functions = ArrayList<FunctionInstance>()
     internal val externs = ArrayList<Any?>()
+    internal val exceptions = ExceptionHandles(this)
+
+    /** The interpreters at work, the outermost first: more than one while a host function calls back. */
+    internal val interpreters = ArrayList<Interpreter>()
 
     /** How many host calls are currently re-entering the engine, to bound host-to-guest recursion. */
     internal var nesting = 0
@@ -127,6 +142,32 @@ public class Store(
         type: GlobalType,
         value: Value,
     ): GlobalInstance = GlobalInstance(this, type, toSlot(value), highHalf(value))
+
+    /** A tag that guests can import. What an exception with it carries is the parameters of [type]. */
+    public fun tag(type: FunctionType): TagInstance {
+        require(type.results.isEmpty()) { "a tag has no results" }
+        return TagInstance(this, type)
+    }
+
+    /** An exception with [tag] for a host function to throw into the guest, in a [GuestException]. */
+    public fun exception(
+        tag: TagInstance,
+        arguments: List<Value> = emptyList(),
+    ): ExceptionInstance {
+        require(tag.store === this) { "the tag belongs to another store" }
+        requireTypes(tag.type.parameters, arguments)
+        return newException(tag, toSlots(tag.type.parameters, arguments))
+    }
+
+    private fun requireTypes(
+        parameters: List<ValueType>,
+        arguments: List<Value>,
+    ) {
+        require(arguments.size == parameters.size && arguments.indices.all { arguments[it].type == parameters[it] }) {
+            "expected arguments (${parameters.joinToString(" ") { it.text }}), " +
+                "got (${arguments.joinToString(" ") { it.type.text }})"
+        }
+    }
 
     /**
      * The slot form of [value]. A reference must belong to this store. Of a vector this is the low
@@ -169,6 +210,13 @@ public class Store(
                     (externs.size - 1).toLong()
                 }
             }
+
+            is Value.ExnRef -> {
+                require(value.exception == null || value.exception.tag.store === this) {
+                    "an exception reference from another store"
+                }
+                exceptions.slotOf(value.exception)
+            }
         }
 
     internal fun fromSlot(
@@ -183,10 +231,11 @@ public class Store(
             ValueType.F64 -> Value.F64(slot)
             ValueType.FuncRef -> Value.FuncRef(if (slot == NULL_REFERENCE) null else functions[slot.toInt()])
             ValueType.ExternRef -> Value.ExternRef(if (slot == NULL_REFERENCE) null else externs[slot.toInt()])
+            ValueType.ExnRef -> Value.ExnRef(exceptions[slot])
             ValueType.V128 -> Value.V128(slot, high)
         }
 
-    /** The slots of [values], of the types [types], for a call; see [slotCount]. */
+    /** The slots of [values], of the types [types], for a call or an exception; see [slotCount]. */
     private fun toSlots(
         types: List<ValueType>,
         values: List<Value>,
@@ -208,6 +257,7 @@ public class Store(
 
     /**
      * Calls [function] with [arguments] and returns its results. Throws [Trap] if the guest traps,
+     * [GuestException] if it throws an exception that no guest frame catches,
      * and [IllegalArgumentException] if the arguments do not match the function's parameters.
      */
     public fun invoke(
@@ -216,10 +266,7 @@ public class Store(
     ): List<Value> {
         require(function.store === this) { "the function belongs to another store" }
         val parameters = function.type.parameters
-        require(arguments.size == parameters.size && arguments.indices.all { arguments[it].type == parameters[it] }) {
-            "expected arguments (${parameters.joinToString(" ") { it.text }}), " +
-                "got (${arguments.joinToString(" ") { it.type.text }})"
-        }
+        requireTypes(parameters, arguments)
         return fromSlots(function.type.results, call(function, toSlots(parameters, arguments)))
     }
 
@@ -276,6 +323,11 @@ public class Store(
                 throw trap
             } catch (exit: HostExit) {
                 throw exit
+            } catch (thrown: GuestException) {
+                if (thrown.exception.tag.store !== this) {
+                    throw Trap(TrapKind.HostFunction, "an exception from another store", thrown)
+                }
+                throw thrown
             } catch (failure: Exception) {
                 throw Trap(TrapKind.HostFunction, failure.message ?: failure::class.simpleName, failure)
             }
@@ -323,6 +375,10 @@ public class TableInstance internal constructor(
     public val max: Long? = type.limits.max?.toLong()
     internal var elements: LongArray = LongArray(0)
 
+    init {
+        if (elementType == ValueType.ExnRef) store.exceptions.tables += this
+    }
+
     public val size: Int get() = elements.size
 
     /** The type a module importing this table sees: its current size is the minimum. */
@@ -333,6 +389,10 @@ public class TableInstance internal constructor(
         initial: Long,
     ) {
         if (count > MAX_TABLE_ELEMENTS) throw Trap(TrapKind.ResourceLimit, "a table of $count elements")
+        if (!store.claimTableElements(count)) {
+            val cap = store.limits.maxTableElements
+            throw Trap(TrapKind.ResourceLimit, "a table of $count elements takes the store over its limit of $cap")
+        }
         elements = LongArray(count.toInt()) { initial }
     }
 
@@ -344,6 +404,7 @@ public class TableInstance internal constructor(
         val old = elements.size
         val wanted = old + delta
         if (wanted > (max ?: MAX_SPEC_TABLE_ELEMENTS) || wanted > MAX_TABLE_ELEMENTS) return -1
+        if (!store.claimTableElements(delta)) return -1
         val grown = elements.copyOf(wanted.toInt())
         grown.fill(initial, old, wanted.toInt())
         elements = grown
@@ -431,6 +492,10 @@ public class GlobalInstance internal constructor(
     /** The high half of a vector; [slot] is then the low one. */
     internal var high: Long = 0L,
 ) : Extern {
+    init {
+        if (type.valueType == ValueType.ExnRef) store.exceptions.globals += this
+    }
+
     public var value: Value
         get() = store.fromSlot(type.valueType, slot, high)
         set(value) {
@@ -447,16 +512,25 @@ public class GlobalInstance internal constructor(
  * [maxMemoryBytes] caps each linear memory: a memory that starts larger fails to instantiate with
  * [TrapKind.ResourceLimit], and `memory.grow` past it returns -1. A cap below one page still lets
  * a one-page memory exist with only that many bytes, as wasm3 does for small devices; accesses
- * past them trap. [gas] turns on metering with that much gas: every Wasm instruction costs one.
+ * past them trap.
+ *
+ * [maxTableElements] caps the elements of all tables in the store together, since a module may
+ * declare many tables: a table that starts past it fails to instantiate with
+ * [TrapKind.ResourceLimit], and `table.grow` past it returns -1. Elements stay counted as long as the
+ * store lives.
+ *
+ * [gas] turns on metering with that much gas: every Wasm instruction costs one.
  * [interruptible] enables cross-thread [Store.interrupt] requests independently of gas.
  */
 public class StoreLimits(
     public val maxMemoryBytes: Long? = null,
     public val gas: Long? = null,
     public val interruptible: Boolean = false,
+    public val maxTableElements: Long? = null,
 ) {
     init {
         require(maxMemoryBytes == null || maxMemoryBytes >= 0) { "maxMemoryBytes must be zero or more" }
         require(gas == null || gas >= 0) { "gas must be zero or more" }
+        require(maxTableElements == null || maxTableElements >= 0) { "maxTableElements must be zero or more" }
     }
 }
