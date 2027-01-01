@@ -94,7 +94,8 @@ WASI preview 1. Entry points: `Wasi(WasiConfig(...))`, then `imports(store, fall
 | `mingwX64Main` | Windows SDK-backed `HostClock` and `HostRandom`; the host filesystem and streams are not yet available |
 
 `WasiCalls.kt` holds the calls, `GuestMemory.kt` the bounds-checked access to guest memory,
-`Paths.kt` the path resolution of the sandbox, `Descriptors.kt` the descriptor kinds and `Abi.kt`
+`Paths.kt` the path resolution of the sandbox, `WindowsNames.kt` the check of one path component for
+a future Windows file system, `Descriptors.kt` the descriptor kinds and `Abi.kt`
 the ABI enums (`Errno`, `FileType`, `ClockId`, rights). Depends on `kwa.execution` and
 `kwa.module`. Documented in [[wasi]].
 
@@ -120,10 +121,12 @@ The commands, options and exit statuses are documented in [[usage#Commands|usage
   `mingwX64Test`, or the CLI's `nativeTest`
   ([runtime/src/](../runtime/src), [cli/src/](../cli/src)).
 - [scripts/](../scripts): `smoke.sh` (end-to-end check of a built executable), `spec.py` (the
-  official core tests), `wasi.py` (the official WASI tests) and `wasi-guests.sh` (guest fixtures
-  compared with wasmtime). They are run through the tasks in [mise.toml](../mise.toml).
+  official core tests), `wasi.py` (the official WASI tests), `wasi-guests.sh` (guest fixtures
+  compared with wasmtime) and `fuzz.py` (generated modules compared with wasmtime). They are run
+  through the tasks in [mise.toml](../mise.toml).
 - [testdata/](../testdata): committed `.wasm` fixtures with their `.wat` sources, the skip lists
-  `spec-skip.txt` and `wasi-skip.txt`, and the Rust guest under `testdata/wasi/guest`.
+  `spec-skip.txt` and `wasi-skip.txt`, the Rust guest under `testdata/wasi/guest`, and modules that
+  once failed the fuzzer under `testdata/fuzz`.
 - `third_party/spec`, `third_party/exception-handling` and `third_party/wasi-testsuite`: the official
   test suites as submodules.
 

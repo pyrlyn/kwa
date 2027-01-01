@@ -23,6 +23,10 @@ import kwa.wasi.START_EXPORT
 import kwa.wasi.Wasi
 import kwa.wasi.WasiExit
 
+/** Digits after the point that tell any two doubles apart, and how far [exactText] looks, in units of the last one. */
+private const val FRACTION_DIGITS = 16
+private const val MAX_TEXT_ERROR = 9L
+
 /**
  * `kwa run`: validates and instantiates the module named in [operands] with the WASI preview 1
  * imports, then either runs it as a WASI command (`_start`, exit status from `proc_exit`) or calls
@@ -161,7 +165,7 @@ internal fun formatResult(value: Value): String =
         is Value.I32 -> value.value.toString()
         is Value.I64 -> value.value.toString()
         is Value.F32 -> value.value.toString()
-        is Value.F64 -> value.value.toString()
+        is Value.F64 -> exactText(value.value)
         is Value.FuncRef -> if (value.function == null) "ref.null func" else "ref.func"
         is Value.ExternRef -> if (value.reference == null) "ref.null extern" else "ref.extern"
         is Value.ExnRef -> if (value.exception == null) "ref.null exn" else "ref.exn"
@@ -171,4 +175,21 @@ internal fun formatResult(value: Value): String =
 private fun describeException(exception: ExceptionInstance): String {
     val values = exception.arguments
     return "uncaught exception" + if (values.isEmpty()) "" else values.joinToString(" ", ": ") { formatResult(it) }
+}
+
+/**
+ * [value] in Kotlin's notation, as a decimal that reads back as the same number. Kotlin/Native 2.4 writes some
+ * doubles, 2^64 among them, with a digit too few, so that the text means a neighbouring double. That happens only in
+ * the notation with an exponent, and the right decimal is a few units of the last significant digit away.
+ */
+private fun exactText(value: Double): String {
+    val text = value.toString()
+    val end = text.indexOf('E')
+    if (end < 0 || text.toDouble() == value) return text
+    val point = text.indexOf('.')
+    val digits = (text.take(point) + text.substring(point + 1, end)).padEnd(point + FRACTION_DIGITS, '0').toLong()
+    return (1L..MAX_TEXT_ERROR)
+        .flatMap { listOf(digits + it, digits - it) }
+        .map { it.toString().run { take(point) + "." + drop(point) } + text.substring(end) }
+        .firstOrNull { it.toDouble() == value } ?: text
 }

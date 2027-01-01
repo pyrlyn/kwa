@@ -29,8 +29,6 @@ Additional items:
 - T02 — Linear memory management: a memory over 32767 pages, and growth without copying
 - T10 — Exceptions: [issue #13](https://github.com/pyrlyn/kwa/issues/13), after
   [T10.1](plan/T10.1/done.md)
-- T14 — Test suite and CI: fuzzing and generated modules compared with Wasmtime,
-  [issue #43](https://github.com/pyrlyn/kwa/issues/43)
 - T16 — Traps, fuel, resource limits: tables and native code,
   [issue #42](https://github.com/pyrlyn/kwa/issues/42), after [T16.1](plan/T16.1/done.md)
 

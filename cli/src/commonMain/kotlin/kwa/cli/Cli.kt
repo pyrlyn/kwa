@@ -55,6 +55,7 @@ internal val USAGE =
     Options of run:
       --gas <n>                 Allow n Wasm instructions, then trap.
       --max-memory <bytes>      Cap each linear memory.
+      --max-table-elements <n>  Cap the elements of all tables together.
       --allow-precompiled       The file is an artifact of `kwa compile`: its compiled
                                 functions run as native code. Not with --gas.
     WASI preview 1 options of run (the guest sees nothing else of the host):

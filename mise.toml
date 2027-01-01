@@ -47,6 +47,14 @@ description = "WASI guest fixtures compared with wasmtime"
 usage = 'arg "<kwa>" help="Path to the built kwa executable"'
 run = 'scripts/wasi-guests.sh "${usage_kwa?}" wasmtime'
 
+[tasks.fuzz]
+description = "Generated modules, compared with wasmtime (a fixed budget and seed)"
+usage = 'arg "<kwa>" help="Path to the built kwa executable"'
+run = 'python3 scripts/fuzz.py "${usage_kwa?}"'
+
 [tasks.check-scripts]
-description = "Syntax-check the Python test runners (no native binary required)"
-run = "python3 -m py_compile scripts/spec.py scripts/wasi.py"
+description = "Syntax-check the Python test runners and run their own tests (no native binary required)"
+run = [
+    "python3 -m py_compile scripts/spec.py scripts/wasi.py scripts/fuzz.py",
+    "python3 scripts/test_fuzz.py",
+]

@@ -115,8 +115,9 @@ public class ModuleInstance internal constructor(
  * With [precompiled] (loaded by [kwa.execution.aot.loadArtifact] from an artifact of this very
  * [module]) the functions it covers run as native code; the others run in the interpreter.
  * Native code neither meters gas nor checks for interruption, so a store with [StoreLimits.gas]
- * or [StoreLimits.interruptible] refuses [precompiled]. The memory cap of [StoreLimits.maxMemoryBytes]
- * applies, as `memory.grow` goes through the store.
+ * or [StoreLimits.interruptible] refuses [precompiled]. The caps of
+ * [StoreLimits.maxMemoryBytes] and [StoreLimits.maxTableElements] apply, as `memory.grow` and
+ * `table.grow` go through the store.
  */
 public fun Store.instantiate(
     module: Module,

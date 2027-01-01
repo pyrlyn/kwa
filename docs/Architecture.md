@@ -72,7 +72,8 @@ unchanged; one that throws a `GuestException` throws an exception the guest can 
 exception becomes a trap of kind `HostFunction`. A guest's own exceptions are looked up in tables of
 the compiled functions and reach Kotlin code only when no frame catches them; see
 [[execution#Exceptions|exceptions]] and [[0008-exception-handling]]. After a trap the store and
-its instances stay usable. `StoreLimits` gives a store a gas budget and a memory cap; see
+its instances stay usable. `StoreLimits` gives a store a gas budget, a memory cap and a
+table cap; see
 [[execution#Limits for guests|limits for guests]].
 
 ## WASI

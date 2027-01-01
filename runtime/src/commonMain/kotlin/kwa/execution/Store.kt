@@ -65,6 +65,17 @@ public class Store(
             gasLeft = value
         }
 
+    /** The elements in all tables of the store, for [StoreLimits.maxTableElements]. */
+    private var tableElements: Long = 0
+
+    /** Counts [count] more table elements, or returns false and counts nothing when they pass the cap. */
+    internal fun claimTableElements(count: Long): Boolean {
+        val claimed = tableElements + count
+        if (claimed > (limits.maxTableElements ?: Long.MAX_VALUE)) return false
+        tableElements = claimed
+        return true
+    }
+
     private val interruption = if (limits.interruptible) AtomicInt(INTERRUPT_IDLE) else null
 
     /**
@@ -341,6 +352,10 @@ public class TableInstance internal constructor(
         initial: Long,
     ) {
         if (count > MAX_TABLE_ELEMENTS) throw Trap(TrapKind.ResourceLimit, "a table of $count elements")
+        if (!store.claimTableElements(count)) {
+            val cap = store.limits.maxTableElements
+            throw Trap(TrapKind.ResourceLimit, "a table of $count elements takes the store over its limit of $cap")
+        }
         elements = LongArray(count.toInt()) { initial }
     }
 
@@ -352,6 +367,7 @@ public class TableInstance internal constructor(
         val old = elements.size
         val wanted = old + delta
         if (wanted > (max ?: MAX_SPEC_TABLE_ELEMENTS) || wanted > MAX_TABLE_ELEMENTS) return -1
+        if (!store.claimTableElements(delta)) return -1
         val grown = elements.copyOf(wanted.toInt())
         grown.fill(initial, old, wanted.toInt())
         elements = grown
@@ -456,16 +472,25 @@ public class GlobalInstance internal constructor(
  * [maxMemoryBytes] caps each linear memory: a memory that starts larger fails to instantiate with
  * [TrapKind.ResourceLimit], and `memory.grow` past it returns -1. A cap below one page still lets
  * a one-page memory exist with only that many bytes, as wasm3 does for small devices; accesses
- * past them trap. [gas] turns on metering with that much gas: every Wasm instruction costs one.
+ * past them trap.
+ *
+ * [maxTableElements] caps the elements of all tables in the store together, since a module may
+ * declare many tables: a table that starts past it fails to instantiate with
+ * [TrapKind.ResourceLimit], and `table.grow` past it returns -1. Elements stay counted as long as the
+ * store lives.
+ *
+ * [gas] turns on metering with that much gas: every Wasm instruction costs one.
  * [interruptible] enables cross-thread [Store.interrupt] requests independently of gas.
  */
 public class StoreLimits(
     public val maxMemoryBytes: Long? = null,
     public val gas: Long? = null,
     public val interruptible: Boolean = false,
+    public val maxTableElements: Long? = null,
 ) {
     init {
         require(maxMemoryBytes == null || maxMemoryBytes >= 0) { "maxMemoryBytes must be zero or more" }
         require(gas == null || gas >= 0) { "gas must be zero or more" }
+        require(maxTableElements == null || maxTableElements >= 0) { "maxTableElements must be zero or more" }
     }
 }

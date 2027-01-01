@@ -54,7 +54,7 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | Type | Role |
 | --- | --- |
 | `Store` | Owns every function, table, memory and global instance. Instances that link against each other share one store. Only `interrupt()` is thread-safe. |
-| `Store(StoreLimits(maxMemoryBytes, gas))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
+| `Store(StoreLimits(maxMemoryBytes, gas, maxTableElements = n))` | A store whose guests are limited; see [[#Limits for guests\|Limits for guests]]. `Store()` has no limits. |
 | `Store.gas` | The gas left, or `null` when the store does not meter; settable to refill. |
 | `Store(StoreLimits(interruptible = true))` | Allows a watchdog to request cancellation with `store.interrupt()`, without turning on gas. |
 | `Store.instantiate(module, imports)` | Links, allocates, initializes and starts a validated module. |
@@ -222,11 +222,11 @@ one instance can mix both; see [[aot#Turning it on and off|aot.md]].
 
 ## Limits for guests
 
-A `Store` takes `StoreLimits` (decision 0005); the CLI has `kwa run --gas` and `--max-memory`
-([[usage#`kwa run`|usage]]).
+A `Store` takes `StoreLimits` (decision 0005); the CLI has `kwa run --gas`, `--max-memory`
+and `--max-table-elements` ([[usage#`kwa run`|usage]]).
 
 ```kotlin
-val store = Store(StoreLimits(maxMemoryBytes = 16L * PAGE_SIZE, gas = 1_000_000))
+val store = Store(StoreLimits(maxMemoryBytes = 16L * PAGE_SIZE, gas = 1_000_000, maxTableElements = 10_000))
 try {
     store.instantiate(module).invoke("main")
 } catch (trap: Trap) {
@@ -246,7 +246,16 @@ try {
   the specification allows. A cap below one page (64 KiB) still lets a one-page memory exist, with
   only that many bytes, as wasm3 does for small devices: `memory.size` reports one page, an access
   past the cap traps with `out of bounds memory access`, and the memory cannot grow.
-- Both default to no limit. Without gas, a guest that loops forever runs until the host interrupts
+- **Tables.** `maxTableElements` caps the elements of all tables of the store together, because a
+  module may declare many tables. A table that would start past the cap fails to instantiate with
+  `resource limit exceeded`; `table.grow` past it returns -1, as the specification allows, and
+  leaves the count unchanged. Tables that the host makes with `Store.table` count too. Elements
+  stay counted as long as the store lives, also after a failed instantiation.
+- **Native code.** The memory and table caps hold there as well, because both kinds of growth go
+  through the store. Native code neither counts gas nor checks for interruption, so `instantiate`
+  refuses precompiled code in a store with `gas` or `interruptible`: a limit that is set always
+  holds. Run an untrusted guest in the interpreter when it must be stoppable ([[aot#Limitations|aot]]).
+- All default to no limit. Without gas, a guest that loops forever runs until the host interrupts
   it ([[#Host deadlines|Host deadlines]]), or forever.
 
 ## Tests
@@ -263,13 +272,14 @@ try {
   32-bit and too-large `i64` constants and masked shift amounts. `LimitsTest` pins the gas charge
   of straight code, loops and fused compare-and-branch, the `out of gas` trap and refill, that
   metered and unmetered code compute the same, where an interruptible store gets its checkpoints, and
-  the memory cap, including a sub-page memory. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
+  the memory cap, including a sub-page memory, and the table cap: a guest that grows a table without
+  end stops at it, and two instances share it. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
   interrupts a loop without calls and a call blocked in the host. `ExceptionsTest` covers exceptions
   and tail calls: which clause wins, what stays on the stack, frames dropped across functions, host
   functions and nested invocations, what a clause must not catch (traps, `HostExit`, other Kotlin
   exceptions), tags linked by type and compared by identity, `exnref` values in tables, globals and
   the host's hands, the reuse of their entries, and a million tail calls in one frame.
-  CLI tests for `run` (with `--gas` and `--max-memory`) and `script` are in
+  CLI tests for `run` (with `--gas`, `--max-memory` and `--max-table-elements`) and `script` are in
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
   stack exhaustion, a missing import and a bad argument; on `testdata/exceptions.wasm`: a caught and an
@@ -356,7 +366,7 @@ comparison, is in [[aot#Speed|aot.md]].
 | Limit | Value | Constant |
 | --- | --- | --- |
 | Pages in one memory | 32767 (just under 2 GiB): a Kotlin array holds fewer than 2^31 bytes. A module whose memory starts larger fails to instantiate with `resource limit exceeded`; `memory.grow` past it returns -1. | `MAX_MEMORY_PAGES` |
-| Elements in one table | 10 000 000 | `MAX_TABLE_ELEMENTS` |
+| Elements in one table | 10 000 000; a store can set less for all its tables with `maxTableElements` | `MAX_TABLE_ELEMENTS` |
 | Nested guest calls in one invocation | 100 000, then `call stack exhausted` | `MAX_CALL_DEPTH` |
 | Value stack of one invocation | 4 Mi slots (32 MiB), then `call stack exhausted`. A function whose parameters and declared locals alone exceed it traps the same way when it is first called, before its locals are expanded | `MAX_STACK_SLOTS` |
 | Host functions re-entering the engine | 100 nested invocations | `MAX_NESTED_INVOCATIONS` |
@@ -366,7 +376,7 @@ Other limits:
 
 - SIMD (`v128`) is not supported (task T11); such modules do not get past the decoder.
 - Gas counts Wasm instructions, not time. A time limit needs a watchdog thread of the embedder
-  ([[#Host deadlines|Host deadlines]]); there is no built-in deadline and no cap on tables (task T16).
+  ([[#Host deadlines|Host deadlines]]); there is no built-in deadline.
 - One thread. A `Store` must not be used from two threads at once, except for `interrupt()`.
 - Each `ExternRef` passed into the store gets a new handle that lives as long as the store.
 - `memory.grow` copies the whole memory; a memory is not a reserved address range yet (task T02).
