@@ -187,7 +187,9 @@ and the Rust guest's output is identical to Wasmtime's.
 - `MemoryFileSystem` keeps each file in one array, so a file is at most about 2 GiB; times come
   from the clock it is given (0 when none is).
 - The Windows runtime supports host clocks and system randomness. Host files, standard streams
-  and the CLI remain unsupported.
+  and the CLI remain unsupported. The common code already has the check that a Windows file system
+  needs for each path component (`checkWindowsName`: no `\`, `:` or device names, no dot or space at
+  the end); nothing calls it yet.
 
 ## Preview 2, the Component Model and `wasi:http`
 
