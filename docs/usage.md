@@ -157,7 +157,7 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   (`-1` and `4294967295` are the same `i32`); floats use Kotlin's notation (`1.5`, `1e10`, `NaN`,
   `Infinity`). Reference parameters cannot be passed.
 - Results: integers are printed signed, floats in Kotlin's notation, references as `ref.null func`,
-  `ref.func`, `ref.null extern` or `ref.extern`.
+  `ref.func`, `ref.null extern` or `ref.extern`. A printed float reads back as the same number.
 - Only the WASI imports are provided, so a module that imports anything else fails with
   `cannot link: unknown import: <module>.<name>`. A module that exports `memory` can use WASI from
   the called function too.

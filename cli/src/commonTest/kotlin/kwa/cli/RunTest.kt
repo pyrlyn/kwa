@@ -1,5 +1,6 @@
 package kwa.cli
 
+import kwa.execution.Value
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -95,6 +96,15 @@ class RunTest {
         val io = RecordingIo(mapOf("add.wasm" to ADD_MODULE))
         assertEquals(EXIT_OK, runCli(listOf("run", "add.wasm", "add", "4294967295", "1"), io))
         assertEquals(listOf("0"), io.out)
+    }
+
+    @Test
+    fun printedDoublesReadBackAsTheSameNumber() {
+        // Kotlin/Native writes the first four as the text of a neighbouring double.
+        val values =
+            listOf(1.8446744073709552E19, -1.8446744073709552E19, 1.0659821088026479E18, 8.0779356694631609E-28) +
+                listOf(1.5, -0.0, 1e10, Double.MAX_VALUE, Double.MIN_VALUE, Double.POSITIVE_INFINITY, Double.NaN)
+        for (value in values) assertEquals(value.toBits(), formatResult(Value.f64(value)).toDouble().toBits())
     }
 
     @Test

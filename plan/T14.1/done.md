@@ -6,6 +6,9 @@ Pull request: https://github.com/pyrlyn/kwa/pull/50
 
 - `scripts/fuzz.py` compares KWA with Wasmtime on generated modules, and `kwa validate` with
   `wasm-tools validate` on damaged ones. `mise run fuzz` and CI run 300 modules with a fixed seed.
+- The first run with the native executable found a wrong result: `kwa run` printed 2^64 as
+  `1.844674407370955E19`, which is the double below it, because Kotlin/Native writes some doubles with
+  a digit too few. `kwa run` now prints a decimal that reads back as the same number.
 - `testdata/fuzz` keeps modules that once failed. Every run checks them first.
 
 ## How it was checked
