@@ -9,6 +9,7 @@ import kwa.module.Instruction
 import kwa.module.LocalGroup
 import kwa.module.Module
 import kwa.module.TableType
+import kwa.module.V128_BYTES
 import kwa.module.ValueType
 import kwa.module.at
 
@@ -22,6 +23,8 @@ internal const val MAX_OPERAND_STACK_HEIGHT = 1 shl 20
 private const val MEMORY_INDEX: UInt = 0u
 
 private const val ADDRESS_OPERANDS_OF_BULK_INSTRUCTION = 3
+
+private const val BYTE_MASK = 0xFF
 
 private val NO_TYPES: List<ValueType> = emptyList()
 private val EMPTY_BLOCK = FunctionType(NO_TYPES, NO_TYPES)
@@ -252,6 +255,21 @@ internal class FunctionValidator(
         }
     }
 
+    private fun checkLane(
+        lane: Int,
+        lanes: Int,
+    ) {
+        if (lane !in 0 until lanes) {
+            fail(ValidationError.InvalidLaneIndex, "invalid lane index: $lane of $lanes lanes")
+        }
+    }
+
+    private fun checkShuffle(indices: Long) {
+        for (shift in 0 until Long.SIZE_BITS step Byte.SIZE_BITS) {
+            checkLane((indices ushr shift).toInt() and BYTE_MASK, V128_BYTES * 2)
+        }
+    }
+
     // Instructions
 
     private fun check(instruction: Instruction) {
@@ -395,6 +413,45 @@ internal class FunctionValidator(
                 val op = instruction.op
                 repeat(op.operandCount) { pop(op.operand) }
                 push(op.result)
+            }
+            is Instruction.V128Const -> push(ValueType.V128)
+            is Instruction.Vector -> {
+                popAll(instruction.op.shape.operands)
+                push(instruction.op.shape.result)
+            }
+            is Instruction.Shuffle -> {
+                checkShuffle(instruction.low)
+                checkShuffle(instruction.high)
+                repeat(2) { pop(ValueType.V128) }
+                push(ValueType.V128)
+            }
+            is Instruction.Lane -> {
+                val op = instruction.op
+                checkLane(instruction.lane, op.lanes)
+                if (op.replaces) pop(op.scalar)
+                pop(ValueType.V128)
+                push(if (op.replaces) ValueType.V128 else op.scalar)
+            }
+            is Instruction.VectorLoad -> {
+                requireMemory()
+                checkAlignment(instruction.align, instruction.op.bytes)
+                pop(ValueType.I32)
+                push(ValueType.V128)
+            }
+            is Instruction.VectorStore -> {
+                requireMemory()
+                checkAlignment(instruction.align, V128_BYTES)
+                pop(ValueType.V128)
+                pop(ValueType.I32)
+            }
+            is Instruction.LaneAccess -> {
+                val op = instruction.op
+                requireMemory()
+                checkAlignment(instruction.align, op.bytes)
+                checkLane(instruction.lane, op.lanes)
+                pop(ValueType.V128)
+                pop(ValueType.I32)
+                if (!op.stores) push(ValueType.V128)
             }
             is Instruction.TableGet -> {
                 val type = table(instruction.table).elementType

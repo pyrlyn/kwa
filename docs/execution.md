@@ -14,11 +14,12 @@ test it, its speed and its limits. The
 design is recorded in [[0003-interpreter|decision 0003]] (the engine),
 [[0004-register-bytecode|decision 0004]] (its register code) and
 [[0005-operand-variants-and-limits|decision 0005]] (constant operand forms, gas and the
-memory cap) and [[0008-exception-handling|decision 0008]] (exceptions).
+memory cap), [[0008-exception-handling|decision 0008]] (exceptions) and [[0010-simd|decision 0010]]
+(vectors).
 
 ## What runs
 
-The whole WebAssembly 2.0 instruction set except SIMD, plus exception handling and tail calls — the set the [[validation|validator]]
+The whole WebAssembly 2.0 instruction set, plus exception handling and tail calls — the set the [[validation|validator]]
 accepts:
 
 - control flow: `unreachable`, `nop`, `block`, `loop`, `if`/`else`, `br`, `br_if`, `br_table`,
@@ -33,8 +34,25 @@ accepts:
   `memory.init`, `data.drop`, `memory.copy`, `memory.fill`;
 - reference types and tables: `ref.null`, `ref.is_null`, `ref.func`, `table.get`, `table.set`,
   `table.size`, `table.grow`, `table.fill`, `table.copy`, `table.init`, `elem.drop`;
+- SIMD: every `v128` instruction of the 2.0 specification, not the relaxed ones
+  ([[#Vectors|Vectors]]);
 - instantiation: imports checked against their types, globals, tables and memories allocated,
   active element and data segments applied, declarative segments dropped, the start function run.
+
+## Vectors
+
+A `v128` value lives in one register like any other value. Its low 64 bits are in the value stack
+and its high 64 bits at the same position of a second array, which exists only once a function
+that handles vectors has run ([[0010-simd|decision 0010]]). The host sees `Value.V128(low, high)`,
+with lane 0 in the low bits of `low`; `kwa run` prints it as `v128 i64x2 0x<low> 0x<high>` and does
+not take one as an argument.
+
+The operators are written lane by lane in Kotlin, in `execution/Vectors.kt`. They are correct but
+not fast: guests get the results of SIMD code, not its speed. The AOT compiler leaves every
+function with a vector to the interpreter. There is nothing to switch on.
+
+Vectors can be the values of an exception and the arguments of a tail call like any other value, in
+guests and in `Store.exception` and `ExceptionInstance.arguments`.
 
 ## Embedding API
 
@@ -189,7 +207,9 @@ accept interruption requests. Test the native hand-off with `mise run check` on 
    host function or the native code that made the call, and the lookup goes on in the next
    interpreter. An `exnref` is an index into a list of the store; when the list has grown large, the
    entries that no frame, table or global refers to are reused, so a guest that catches exceptions in
-   an endless loop does not use up the host's memory.
+   an endless loop does not use up the host's memory. Registers have no types, so a number, or the
+   low half of a vector, that equals an index only keeps that entry longer. An exception keeps the
+   high halves of its vectors after the other values, as a call to the host does.
 9. **Tail calls.** The arguments move down to the frame's base and the callee takes its place.
 10. **Gas.** In a store with a gas limit, functions are compiled with a `gas n` instruction at the
    start of every straight-line run of code: the function entry, every loop header, every label a
@@ -278,7 +298,9 @@ try {
   and tail calls: which clause wins, what stays on the stack, frames dropped across functions, host
   functions and nested invocations, what a clause must not catch (traps, `HostExit`, other Kotlin
   exceptions), tags linked by type and compared by identity, `exnref` values in tables, globals and
-  the host's hands, the reuse of their entries, and a million tail calls in one frame.
+  the host's hands, the reuse of their entries, and a million tail calls in one frame. `VectorTest` covers what moves a
+  vector around in the engine, and `VectorExceptionsTest` the same for exceptions, tail calls and the
+  host's side of both.
   CLI tests for `run` (with `--gas`, `--max-memory` and `--max-table-elements`) and `script` are in
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
@@ -368,13 +390,14 @@ comparison, is in [[aot#Speed|aot.md]].
 | Pages in one memory | 32767 (just under 2 GiB): a Kotlin array holds fewer than 2^31 bytes. A module whose memory starts larger fails to instantiate with `resource limit exceeded`; `memory.grow` past it returns -1. | `MAX_MEMORY_PAGES` |
 | Elements in one table | 10 000 000; a store can set less for all its tables with `maxTableElements` | `MAX_TABLE_ELEMENTS` |
 | Nested guest calls in one invocation | 100 000, then `call stack exhausted` | `MAX_CALL_DEPTH` |
-| Value stack of one invocation | 4 Mi slots (32 MiB), then `call stack exhausted`. A function whose parameters and declared locals alone exceed it traps the same way when it is first called, before its locals are expanded | `MAX_STACK_SLOTS` |
+| Value stack of one invocation | 4 Mi slots (32 MiB, twice that with vectors), then `call stack exhausted`. A function whose parameters and declared locals alone exceed it traps the same way when it is first called, before its locals are expanded | `MAX_STACK_SLOTS` |
 | Host functions re-entering the engine | 100 nested invocations | `MAX_NESTED_INVOCATIONS` |
 | Constants of one function kept in registers | 64 distinct values; further ones are loaded from a pool by a `const` instruction where they are used | `MAX_CONSTANT_REGISTERS` |
 
 Other limits:
 
-- SIMD (`v128`) is not supported (task T11); such modules do not get past the decoder.
+- Vector instructions run lane by lane, without host SIMD, and are not compiled ahead of time. Relaxed SIMD
+  is not supported.
 - Gas counts Wasm instructions, not time. A time limit needs a watchdog thread of the embedder
   ([[#Host deadlines|Host deadlines]]); there is no built-in deadline.
 - One thread. A `Store` must not be used from two threads at once, except for `interrupt()`.

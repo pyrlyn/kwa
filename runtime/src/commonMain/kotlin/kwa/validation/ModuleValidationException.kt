@@ -33,6 +33,9 @@ public enum class ValidationError {
 
     /** A load or store asks for an alignment above the width of its access. */
     AlignmentTooLarge,
+
+    /** A vector instruction names a lane past the last one of its operand. */
+    InvalidLaneIndex,
     DuplicateExportName,
 
     /** The start function takes parameters or returns results. */

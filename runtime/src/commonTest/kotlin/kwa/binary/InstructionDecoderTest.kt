@@ -2,10 +2,14 @@ package kwa.binary
 
 import kwa.module.BlockType
 import kwa.module.Instruction
+import kwa.module.LaneAccessOp
+import kwa.module.LaneOp
 import kwa.module.LoadOp
 import kwa.module.NumericOp
 import kwa.module.StoreOp
 import kwa.module.ValueType
+import kwa.module.VectorLoadOp
+import kwa.module.VectorOp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -15,6 +19,7 @@ private const val END = 0x0B
 private const val BLOCK = 0x02
 private const val EMPTY_BLOCK_TYPE = 0x40
 private const val MISC_PREFIX = 0xFC
+private const val VECTOR_PREFIX = 0xFD
 
 private const val FIRST_LOAD = 0x28
 private const val LAST_LOAD = 0x35
@@ -342,10 +347,41 @@ class InstructionDecoderTest {
         assertMalformed(DecodeError.InvalidOpcode, 0xD3, END)
         assertMalformed(DecodeError.InvalidOpcode, 0xFF, END)
         assertMalformed(DecodeError.InvalidOpcode, MISC_PREFIX, 0x12, END, offset = 0)
-        // Vector instructions arrive with SIMD support.
-        assertMalformed(DecodeError.InvalidOpcode, 0xFD, 0x0C, END)
+        // 0x9A is the first gap in the vector instructions; relaxed SIMD starts at 0x100.
+        assertMalformed(DecodeError.InvalidOpcode, VECTOR_PREFIX, 0x9A, 0x01, END, offset = 0)
+        assertMalformed(DecodeError.InvalidOpcode, VECTOR_PREFIX, 0x80, 0x02, END)
         // Atomic instructions belong to the threads proposal.
         assertMalformed(DecodeError.InvalidOpcode, 0xFE, 0x00, END)
+    }
+
+    @Test
+    fun vectorInstructions() {
+        val counting = IntArray(16) { it }
+        assertEquals(
+            listOf(
+                Instruction.V128Const(low = 0x0706050403020100, high = 0x0F0E0D0C0B0A0908),
+                Instruction.Shuffle(low = 0x0706050403020100, high = 0x0F0E0D0C0B0A0908),
+                Instruction.VectorLoad(VectorLoadOp.V128Load, align = 4u, offset = 1u),
+                Instruction.VectorLoad(VectorLoadOp.V128Load64Zero, align = 3u, offset = 0u),
+                Instruction.VectorStore(align = 4u, offset = 2u),
+                Instruction.LaneAccess(LaneAccessOp.V128Load8Lane, align = 0u, offset = 3u, lane = 15),
+                Instruction.Lane(LaneOp.I8x16ExtractLaneS, lane = 255),
+                Instruction.Vector(VectorOp.I32x4Add),
+                Instruction.Vector(VectorOp.F64x2ConvertLowI32x4U),
+            ),
+            decode(
+                *intArrayOf(VECTOR_PREFIX, 0x0C), *counting,
+                *intArrayOf(VECTOR_PREFIX, 0x0D), *counting,
+                VECTOR_PREFIX, 0x00, 0x04, 0x01,
+                VECTOR_PREFIX, 0x5D, 0x03, 0x00,
+                VECTOR_PREFIX, 0x0B, 0x04, 0x02,
+                VECTOR_PREFIX, 0x54, 0x00, 0x03, 0x0F,
+                VECTOR_PREFIX, 0x15, 0xFF,
+                VECTOR_PREFIX, 0xAE, 0x01,
+                VECTOR_PREFIX, 0xFF, 0x01,
+            ),
+        )
+        assertMalformed(DecodeError.UnexpectedEnd, VECTOR_PREFIX, 0x0C, 0x00)
     }
 
     @Test

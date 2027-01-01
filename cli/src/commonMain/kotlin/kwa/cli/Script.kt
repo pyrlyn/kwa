@@ -45,7 +45,8 @@ import kwa.validation.validateModule
 // Names, fields, paths and messages are hex-encoded UTF-8 so that they never contain a space; `-`
 // means "none" (the current module, an unnamed module). A value is `<type>:<bits>` with the bits
 // as an unsigned decimal, as wasm-tools writes them; an expected float may instead be
-// `nan:canonical` or `nan:arithmetic`, and an expected reference `*` (any non-null one).
+// `nan:canonical` or `nan:arithmetic`, and an expected reference `*` (any non-null one). A vector is
+// `v128:<lane type>:<bits>,<bits>,...`, lane 0 first, each lane written like a scalar of its type.
 //
 // Every command prints `<line> ok` or `<line> fail <reason>` on standard output.
 
@@ -55,6 +56,7 @@ private const val ANY_REFERENCE = "*"
 private const val NULL = "null"
 private const val NAN_CANONICAL = "nan:canonical"
 private const val NAN_ARITHMETIC = "nan:arithmetic"
+private const val V128_BITS = 128
 private const val HEX_RADIX = 16
 private const val HEX_DIGITS_PER_BYTE = 2
 
@@ -329,7 +331,52 @@ private fun parseValue(field: String): Value {
         "funcref" -> if (bits == NULL) Value.FuncRef(null) else throw ScriptFailure("cannot pass a non-null funcref")
         "exnref" -> if (bits == NULL) Value.ExnRef(null) else throw ScriptFailure("cannot pass a non-null exnref")
         "externref" -> Value.ExternRef(if (bits == NULL) null else bits.toLong())
+        "v128" -> parseVector(bits)
         else -> throw ScriptFailure("unsupported value $field")
+    }
+}
+
+/** The lane type and the lanes of `<lane type>:<bits>,<bits>,...`. */
+private fun lanesOf(text: String): Pair<String, List<String>> =
+    text.split(':', limit = 2).let { it[0] to it[1].split(',') }
+
+/** The lanes [lanes] of type [type] packed into a vector. */
+private fun parseVector(text: String): Value.V128 {
+    val (type, lanes) = lanesOf(text)
+    val laneBits = V128_BITS / lanes.size
+    val mask = if (laneBits == Long.SIZE_BITS) -1L else (1L shl laneBits) - 1
+    val halves = LongArray(2)
+    for ((index, lane) in lanes.withIndex()) {
+        val bits =
+            when (val value = parseValue("${if (laneBits < Int.SIZE_BITS) "i32" else type}:$lane")) {
+                is Value.I32 -> value.value.toLong()
+                is Value.I64 -> value.value
+                is Value.F32 -> value.bits.toLong()
+                is Value.F64 -> value.bits
+                else -> throw ScriptFailure("unsupported lane type $type")
+            }
+        val at = index * laneBits
+        halves[at / Long.SIZE_BITS] = halves[at / Long.SIZE_BITS] or ((bits and mask) shl (at % Long.SIZE_BITS))
+    }
+    return Value.V128(halves[0], halves[1])
+}
+
+/** Compares a vector lane by lane, because a lane may be any NaN of a class. */
+private fun matchesLanes(
+    actual: Value.V128,
+    expected: String,
+): Boolean {
+    val (type, lanes) = lanesOf(expected)
+    if (type != "f32" && type != "f64") return actual == parseVector(expected)
+    return lanes.withIndex().all { (index, lane) ->
+        val value =
+            if (type == "f64") {
+                Value.F64(if (index == 0) actual.low else actual.high)
+            } else {
+                val half = if (index < 2) actual.low else actual.high
+                Value.F32((half ushr (index % 2 * Int.SIZE_BITS)).toInt())
+            }
+        matches(value, "$type:$lane")
     }
 }
 
@@ -364,6 +411,10 @@ private fun matches(
             }
         }
 
+        is Value.V128 -> {
+            matchesLanes(actual, bits)
+        }
+
         is Value.FuncRef -> {
             when (bits) {
                 NULL -> actual.function == null
@@ -396,6 +447,7 @@ private fun describe(value: Value): String =
         is Value.I64 -> "i64:${value.value.toULong()}"
         is Value.F32 -> "f32:${value.bits.toUInt()}"
         is Value.F64 -> "f64:${value.bits.toULong()}"
+        is Value.V128 -> "v128:i64:${value.low.toULong()},${value.high.toULong()}"
         is Value.FuncRef -> "funcref:${if (value.function == null) NULL else ANY_REFERENCE}"
         is Value.ExnRef -> "exnref:${if (value.exception == null) NULL else ANY_REFERENCE}"
         is Value.ExternRef -> "externref:${value.reference ?: NULL}"

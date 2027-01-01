@@ -45,8 +45,8 @@ From the command line, `kwa validate <file.wasm>...` decodes and validates files
 ## What is checked
 
 The feature set is the one the decoder accepts: the MVP with sign extension, non-trapping
-float-to-int conversions, multi-value, bulk memory, reference types, exception handling and tail
-calls.
+float-to-int conversions, multi-value, bulk memory, reference types, SIMD, exception handling and
+tail calls.
 
 **Module level** (`ModuleValidator`):
 
@@ -142,8 +142,8 @@ everything else is always rejected, either here or already by the decoder.
 - `ExceptionValidationTest` does the same for tags, exception handling and tail calls.
 - The official core tests run through the linked executable with `scripts/spec.py`; see
   [[usage#Official core tests|usage.md]]. They are the main check that the validator accepts
-  exactly the valid modules: 1494 `assert_invalid` modules must be rejected by the validator, and
-  1382 valid modules must pass.
+  exactly the valid modules: 2163 `assert_invalid` modules must be rejected by the validator, and
+  1855 valid modules must pass.
 
 A new rule, or a bug fix, comes with a unit test that fails without it.
 
@@ -155,7 +155,6 @@ A new rule, or a bug fix, comes with a unit test that fails without it.
 - Validation stops at the first error; it does not collect several.
 - Errors in a function body are located by instruction number, not by byte offset: the module model
   does not keep offsets.
-- SIMD is not supported. The `v128` value type is accepted in types, but every vector instruction is
-  rejected by the decoder, so no function can do anything with such a value. SIMD is task T11.
+- Relaxed SIMD is not supported. A lane index past the last lane is `InvalidLaneIndex`.
 - Threads, 64-bit memories, multiple memories and GC remain unsupported. The README
   [roadmap](../README.md#phased-roadmap) schedules them.

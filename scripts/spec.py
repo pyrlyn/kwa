@@ -184,7 +184,11 @@ def hexed(text):
 
 
 def value(item):
-    """`<type>:<bits>`; an expected reference without a value matches any non-null one."""
+    """`<type>:<bits>`; an expected reference without a value matches any non-null one.
+
+    A vector is `v128:<lane type>:<bits>,<bits>,...`, lane 0 first."""
+    if item["type"] == "v128":
+        return f"v128:{item['lane_type']}:{','.join(item['value'])}"
     return f"{item['type']}:{item.get('value', '*')}"
 
 

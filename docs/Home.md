@@ -43,6 +43,7 @@ the intended architecture, the phased roadmap and the implementation task list.
 - [[0007-aot-compilation|0007. Ahead-of-time compilation through LLVM IR and a loadable library]]
 - [[0008-exception-handling|0008. Exception handling]]
 - [[0009-table-cap|0009. One table cap per store, and limits that native code cannot keep]]
+- [[0010-simd|0010. Vectors as two halves in two arrays]]
 
 ## Research
 

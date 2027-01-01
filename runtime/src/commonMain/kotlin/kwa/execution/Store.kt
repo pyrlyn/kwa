@@ -141,7 +141,7 @@ public class Store(
     public fun global(
         type: GlobalType,
         value: Value,
-    ): GlobalInstance = GlobalInstance(this, type, toSlot(value))
+    ): GlobalInstance = GlobalInstance(this, type, toSlot(value), highHalf(value))
 
     /** A tag that guests can import. What an exception with it carries is the parameters of [type]. */
     public fun tag(type: FunctionType): TagInstance {
@@ -156,7 +156,7 @@ public class Store(
     ): ExceptionInstance {
         require(tag.store === this) { "the tag belongs to another store" }
         requireTypes(tag.type.parameters, arguments)
-        return newException(tag, LongArray(arguments.size) { toSlot(arguments[it]) }, 0)
+        return newException(tag, toSlots(tag.type.parameters, arguments))
     }
 
     private fun requireTypes(
@@ -169,7 +169,10 @@ public class Store(
         }
     }
 
-    /** The slot form of [value]. A reference must belong to this store. */
+    /**
+     * The slot form of [value]. A reference must belong to this store. Of a vector this is the low
+     * half; [highHalf] has the other one.
+     */
     internal fun toSlot(value: Value): Long =
         when (value) {
             is Value.I32 -> {
@@ -186,6 +189,10 @@ public class Store(
 
             is Value.F64 -> {
                 value.bits
+            }
+
+            is Value.V128 -> {
+                value.low
             }
 
             is Value.FuncRef -> {
@@ -215,6 +222,7 @@ public class Store(
     internal fun fromSlot(
         type: ValueType,
         slot: Long,
+        high: Long = 0L,
     ): Value =
         when (type) {
             ValueType.I32 -> Value.I32(slot.toInt())
@@ -224,8 +232,28 @@ public class Store(
             ValueType.FuncRef -> Value.FuncRef(if (slot == NULL_REFERENCE) null else functions[slot.toInt()])
             ValueType.ExternRef -> Value.ExternRef(if (slot == NULL_REFERENCE) null else externs[slot.toInt()])
             ValueType.ExnRef -> Value.ExnRef(exceptions[slot])
-            ValueType.V128 -> throw UnsupportedOperationException("v128 values are not supported")
+            ValueType.V128 -> Value.V128(slot, high)
         }
+
+    /** The slots of [values], of the types [types], for a call or an exception; see [slotCount]. */
+    private fun toSlots(
+        types: List<ValueType>,
+        values: List<Value>,
+    ): LongArray {
+        val slots = LongArray(slotCount(types))
+        for ((index, value) in values.withIndex()) {
+            slots[index] = toSlot(value)
+            if (value is Value.V128) slots[types.size + index] = value.high
+        }
+        return slots
+    }
+
+    /** The values of the types [types] in the slots of a call; see [slotCount]. */
+    private fun fromSlots(
+        types: List<ValueType>,
+        slots: LongArray,
+    ): List<Value> =
+        List(types.size) { fromSlot(types[it], slots[it], if (types[it] == ValueType.V128) slots[types.size + it] else 0L) }
 
     /**
      * Calls [function] with [arguments] and returns its results. Throws [Trap] if the guest traps,
@@ -237,9 +265,9 @@ public class Store(
         arguments: List<Value>,
     ): List<Value> {
         require(function.store === this) { "the function belongs to another store" }
-        requireTypes(function.type.parameters, arguments)
-        val results = call(function, LongArray(arguments.size) { toSlot(arguments[it]) })
-        return function.type.results.mapIndexed { index, type -> fromSlot(type, results[index]) }
+        val parameters = function.type.parameters
+        requireTypes(parameters, arguments)
+        return fromSlots(function.type.results, call(function, toSlots(parameters, arguments)))
     }
 
     internal fun call(
@@ -290,7 +318,7 @@ public class Store(
         val parameters = function.type.parameters
         val results =
             try {
-                function.body(List(arguments.size) { fromSlot(parameters[it], arguments[it]) })
+                function.body(fromSlots(parameters, arguments))
             } catch (trap: Trap) {
                 throw trap
             } catch (exit: HostExit) {
@@ -307,9 +335,18 @@ public class Store(
         if (results.size != expected.size || results.indices.any { results[it].type != expected[it] }) {
             throw Trap(TrapKind.HostFunction, "the host function returned values of the wrong types")
         }
-        return LongArray(results.size) { toSlot(results[it]) }
+        return toSlots(expected, results)
     }
 }
+
+/**
+ * How many slots values of [types] take when they cross into or out of the interpreter: one each,
+ * and if there is a vector among them, as many again for the high halves, in the same order.
+ */
+internal fun slotCount(types: List<ValueType>): Int = if (ValueType.V128 in types) types.size * 2 else types.size
+
+/** The high half of a vector, and zero for a scalar. */
+internal fun highHalf(value: Value): Long = if (value is Value.V128) value.high else 0L
 
 /** How deep host functions may re-enter the engine before it reports exhaustion. */
 internal const val MAX_NESTED_INVOCATIONS = 100
@@ -452,17 +489,20 @@ public class GlobalInstance internal constructor(
     internal val store: Store,
     public val type: GlobalType,
     internal var slot: Long,
+    /** The high half of a vector; [slot] is then the low one. */
+    internal var high: Long = 0L,
 ) : Extern {
     init {
         if (type.valueType == ValueType.ExnRef) store.exceptions.globals += this
     }
 
     public var value: Value
-        get() = store.fromSlot(type.valueType, slot)
+        get() = store.fromSlot(type.valueType, slot, high)
         set(value) {
             check(type.mutable) { "the global is immutable" }
             require(value.type == type.valueType) { "a ${value.type.text} in a global of ${type.valueType.text}" }
             slot = store.toSlot(value)
+            high = highHalf(value)
         }
 }
 

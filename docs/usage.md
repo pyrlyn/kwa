@@ -8,7 +8,7 @@ tags:
 # Building and using KWA
 
 KWA is in Phase 3 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
-WebAssembly 2.0 modules (without SIMD) with an interpreter, and can compile them ahead of time to
+WebAssembly 2.0 modules with an interpreter, and can compile them ahead of time to
 native code. How execution works is in [[execution]], ahead-of-time compilation in
 [[aot]].
 
@@ -341,20 +341,19 @@ execution, per script: passed failed script
    155 executed: action
     18 executed: assert_exception
     15 executed: assert_exhaustion
- 21520 executed: assert_return
-  2364 executed: assert_trap
+ 45801 executed: assert_return
+  2418 executed: assert_trap
     34 executed: assert_uninstantiable
    160 executed: assert_unlinkable
-  1188 executed: module
-    27 executed: register
-   599 not run: text format
-  1494 passed: assert_invalid
+  1661 executed: module
+    28 executed: register
+  1109 not run: text format
+  2163 passed: assert_invalid
    719 passed: assert_malformed
     34 passed: assert_uninstantiable
    160 passed: assert_unlinkable
-  1188 passed: module
-    95 scripts run
-    58 scripts skipped
+  1661 passed: module
+   153 scripts run
 spec: ok
 ```
 
@@ -379,7 +378,7 @@ The script exits with 1 and lists each mismatch as `FAIL <script>:<line>: …` w
 differs, when `kwa` gives no answer for a file or command (a crash), when a script takes longer
 than 600 seconds, or when a script cannot be converted.
 
-Not run, and counted in the summary: `assert_malformed` with a module in the text format (599
+Not run, and counted in the summary: `assert_malformed` with a module in the text format (1109
 commands), because KWA has no text parser.
 
 Options:
@@ -394,10 +393,9 @@ Options:
   them by hand. Each `FAIL` line ends with the file's path inside that directory.
 
 `testdata/spec-skip.txt` lists what is deliberately not run, one entry per line with a reason: a
-directory (`simd/`), a script (`names.wast`) or one command of a script by its line
+directory (`proposals/`), a script (`names.wast`) or one command of a script by its line
 (`names.wast:12`). Upstream tests are never edited to make them pass. An entry that no longer
-matches anything fails a full run, so the list cannot go stale. Today it holds one entry: `simd/`,
-until task T11.
+matches anything fails a full run, so the list cannot go stale. Today it is empty.
 
 CI uses `wasm-tools` 1.263.0; another version may convert the scripts differently.
 
@@ -436,6 +434,6 @@ build options.
 - `validate` stops at the first error of each file.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [[decoder]] are decoded. A module that uses anything
-  else, SIMD included, is reported as malformed.
+  else, relaxed SIMD included, is reported as malformed.
 - Windows CI executes the embeddable runtime's unit tests, including WASI clocks and randomness.
   The Windows CLI and native filesystem/stream backends are not available.

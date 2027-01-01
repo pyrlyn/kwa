@@ -10,6 +10,7 @@ import kwa.module.Module
 import kwa.module.NumericOp
 import kwa.module.StoreOp
 import kwa.module.ValueType
+import kwa.module.VectorOp
 
 /**
  * The most constants of one function that live in registers of their own. They are copied into
@@ -49,6 +50,8 @@ internal class CompiledFunction(
     val frameSize: Int,
     /** The catch clauses, inner blocks before the blocks around them: the first that matches is the one. */
     val handlers: Array<ExceptionHandler>,
+    /** Whether a register of this function may hold a vector, so that its high halves matter. */
+    val vectors: Boolean,
 )
 
 /** How many locals [body] declares: the sum of its groups, which a few bytes can put in the billions. */
@@ -95,6 +98,35 @@ private val COMMUTATIVE =
         NumericOp.I64Or,
         NumericOp.I64Xor,
     )
+
+/** Whether a function of [type] with [body] can hold a `v128` value: everything one can come from. */
+private fun handlesVectors(
+    module: Module,
+    type: FunctionType,
+    body: FunctionBody,
+): Boolean =
+    type.hasVector() || body.locals.any { it.type == ValueType.V128 } ||
+        body.instructions.any { instruction ->
+            when (instruction) {
+                is Instruction.V128Const, is Instruction.Vector, is Instruction.Shuffle, is Instruction.Lane,
+                is Instruction.VectorLoad, is Instruction.VectorStore, is Instruction.LaneAccess,
+                -> true
+                is Instruction.GlobalGet -> module.globalType(instruction.global)!!.valueType == ValueType.V128
+                is Instruction.Call -> module.functionType(instruction.function)!!.hasVector()
+                is Instruction.CallIndirect -> module.types[instruction.type.toInt()].hasVector()
+                is Instruction.TryTable -> instruction.catches.any { catchesVector(module, it) }
+                // A throw or a tail call only takes vectors that come from one of the others.
+                else -> false
+            }
+        }
+
+/** Whether [clause] puts a vector of the exception into the frame that catches it. */
+private fun catchesVector(
+    module: Module,
+    clause: CatchClause,
+): Boolean = clause.tag?.let { module.tagType(it)!!.hasVector() } ?: false
+
+private fun FunctionType.hasVector(): Boolean = ValueType.V128 in parameters || ValueType.V128 in results
 
 private const val NONE = -1
 
@@ -157,6 +189,9 @@ private class FunctionCompiler(
     /** How many Wasm instructions the open run has so far. */
     private var gasCount = 0
     private var size = 0
+
+    /** Whether moves have to copy both halves of a register. */
+    private val vectors = handlesVectors(module, type, body)
     private val pool = ArrayList<Long>()
     private val poolIndex = HashMap<Long, Int>()
 
@@ -242,6 +277,7 @@ private class FunctionCompiler(
             frameInit = frameInit,
             frameSize = base + maxHeight,
             handlers = handlers.toTypedArray(),
+            vectors = vectors,
         )
     }
 
@@ -317,6 +353,16 @@ private class FunctionCompiler(
         emit(destination)
     }
 
+    private fun emitMove(
+        destination: Int,
+        source: Int,
+    ) = emit(if (vectors) OP_VECTOR_MOVE else OP_MOVE, destination, source)
+
+    private fun emitHalf(half: Long) {
+        emit(half.toInt())
+        emit((half ushr Int.SIZE_BITS).toInt())
+    }
+
     private fun poolConstant(value: Long): Int = poolIndex.getOrPut(value) { pool.add(value).let { pool.size - 1 } }
 
     // The compile-time operand stack.
@@ -340,7 +386,7 @@ private class FunctionCompiler(
     private fun materialize(at: Int) {
         val register = operands[at]
         if (register != slot(at)) {
-            emit(OP_MOVE, slot(at), register)
+            emitMove(slot(at), register)
             operands[at] = slot(at)
         }
     }
@@ -399,7 +445,7 @@ private class FunctionCompiler(
     ) {
         for (index in 0 until count) {
             val source = operands[height - count + index]
-            if (source != slot(to + index)) emit(OP_MOVE, slot(to + index), source)
+            if (source != slot(to + index)) emitMove(slot(to + index), source)
         }
     }
 
@@ -433,11 +479,13 @@ private class FunctionCompiler(
             }
 
             1 -> {
+                if (vectors) emit(OP_VECTOR_RESULTS, operands[height - 1], 1)
                 emit(OP_RETURN_ONE, operands[height - 1])
             }
 
             else -> {
                 emitTransfer(count, height - count)
+                if (vectors) emit(OP_VECTOR_RESULTS, slot(height - count), count)
                 emit(OP_RETURN_MANY, slot(height - count), count)
             }
         }
@@ -766,7 +814,7 @@ private class FunctionCompiler(
                 val condition = pop()
                 val second = pop()
                 val first = pop()
-                emitProducer(OP_SELECT)
+                emitProducer(if (vectors) OP_VECTOR_SELECT else OP_SELECT)
                 emit(first)
                 emit(second)
                 emit(condition)
@@ -787,12 +835,13 @@ private class FunctionCompiler(
             }
 
             is Instruction.GlobalGet -> {
-                emitProducer(OP_GLOBAL_GET)
+                emitProducer(if (isVectorGlobal(instruction.global)) OP_VECTOR_GLOBAL_GET else OP_GLOBAL_GET)
                 emit(instruction.global.toInt())
             }
 
             is Instruction.GlobalSet -> {
-                emit(OP_GLOBAL_SET, pop(), instruction.global.toInt())
+                val op = if (isVectorGlobal(instruction.global)) OP_VECTOR_GLOBAL_SET else OP_GLOBAL_SET
+                emit(op, pop(), instruction.global.toInt())
             }
 
             is Instruction.TableGet -> {
@@ -903,7 +952,75 @@ private class FunctionCompiler(
             is Instruction.Numeric -> {
                 compileNumeric(instruction.op)
             }
+
+            is Instruction.V128Const -> {
+                emitProducer(OP_VECTOR_CONST)
+                emitHalf(instruction.low)
+                emitHalf(instruction.high)
+            }
+
+            is Instruction.Vector -> {
+                compileVector(instruction.op)
+            }
+
+            is Instruction.Shuffle -> {
+                val second = pop()
+                val first = pop()
+                emitProducer(OP_VECTOR_SHUFFLE)
+                emit(first)
+                emit(second)
+                emitHalf(instruction.low)
+                emitHalf(instruction.high)
+            }
+
+            is Instruction.Lane -> {
+                val value = if (instruction.op.replaces) pop() else NONE
+                val vector = pop()
+                emitProducer(if (instruction.op.replaces) OP_REPLACE_LANE else OP_EXTRACT_LANE)
+                emit(vector)
+                if (instruction.op.replaces) emit(value)
+                emit(instruction.lane)
+                emit(instruction.op.ordinal)
+            }
+
+            is Instruction.VectorLoad -> {
+                val address = pop()
+                emitProducer(OP_VECTOR_LOAD)
+                emit(address)
+                emit(instruction.offset.toInt())
+                emit(instruction.op.ordinal)
+            }
+
+            is Instruction.VectorStore -> {
+                val value = pop()
+                emit(OP_VECTOR_STORE, pop(), value, instruction.offset.toInt())
+            }
+
+            is Instruction.LaneAccess -> {
+                val vector = pop()
+                val address = pop()
+                if (instruction.op.stores) emit(OP_STORE_LANE) else emitProducer(OP_LOAD_LANE)
+                emit(address)
+                emit(vector)
+                emit(instruction.offset.toInt())
+                emit(instruction.lane)
+                emit(instruction.op.bytes)
+            }
         }
+    }
+
+    private fun isVectorGlobal(global: UInt): Boolean = module.globalType(global)!!.valueType == ValueType.V128
+
+    private fun compileVector(op: VectorOp) {
+        val count = op.shape.operands.size
+        val third = if (count > 2) pop() else NONE
+        val second = if (count > 1) pop() else NONE
+        val first = pop()
+        emitProducer(OP_VECTOR)
+        emit(first)
+        emit(if (second == NONE) first else second)
+        emit(if (third == NONE) first else third)
+        emit(op.ordinal)
     }
 
     /** Puts the top [count] values in their own slots for a call and returns the first one, the callee's frame base. */
@@ -926,7 +1043,7 @@ private class FunctionCompiler(
             return
         }
         preserve(local)
-        emit(OP_MOVE, local, value)
+        emitMove(local, value)
     }
 
     private fun compileBrTable(instruction: Instruction.BrTable) {

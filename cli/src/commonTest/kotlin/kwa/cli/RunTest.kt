@@ -248,6 +248,29 @@ class RunTest {
     }
 
     @Test
+    fun scriptPassesAndComparesVectorsLaneByLane() {
+        // `(func (export "v") (param v128) (result v128) local.get 0)`
+        val identity =
+            HEADER + bytes(0x01, 0x06, 0x01, 0x60, 0x01, 0x7B, 0x01, 0x7B) + bytes(0x03, 0x02, 0x01, 0x00) +
+                bytes(0x07, 0x05, 0x01, 0x01, 0x76, 0x00, 0x00) + bytes(0x0A, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0B)
+        val call = "invoke - ${hex("v")}"
+        val quietNan = 0x7FC00000
+        val script =
+            listOf(
+                "module 1 - ${hex("v.wasm")}",
+                "assert_return 2 $call v128:i16:1,2,3,4,5,6,7,-1 = v128:i32:131073,262147,393221,4294901767",
+                "assert_return 3 $call v128:f32:0,$quietNan,${quietNan + 1},1 = v128:f32:0,nan:canonical,nan:arithmetic,1",
+                "assert_return 4 $call v128:f32:0,0,${quietNan + 1},0 = v128:f32:0,0,nan:canonical,0",
+                "assert_return 5 $call v128:i64:1,2 = v128:i64:1,3",
+            ).joinToString("\n")
+        val io = RecordingIo(mapOf("s" to script.encodeToByteArray(), "v.wasm" to identity))
+        assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))
+        assertEquals(listOf("1 ok", "2 ok", "3 ok"), io.out.take(3))
+        assertEquals("4 fail", io.out[3].take(6))
+        assertEquals("5 fail expected v128:i64:1,3, got v128:i64:1,2", io.out[4])
+    }
+
+    @Test
     fun scriptReportsUnknownCommands() {
         val io = RecordingIo(mapOf("s" to "bogus 1".encodeToByteArray()))
         assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))

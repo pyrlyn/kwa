@@ -3,9 +3,13 @@ package kwa.binary
 import kwa.module.BlockType
 import kwa.module.CatchClause
 import kwa.module.Instruction
+import kwa.module.LaneAccessOp
+import kwa.module.LaneOp
 import kwa.module.LoadOp
 import kwa.module.NumericOp
 import kwa.module.StoreOp
+import kwa.module.VectorLoadOp
+import kwa.module.VectorOp
 
 private const val OPCODE_COUNT = 256
 
@@ -31,6 +35,12 @@ private val LEGACY_EXCEPTION_OPCODES =
 
 private val LOADS: Map<Int, LoadOp> = LoadOp.entries.associateBy { it.opcode }
 private val STORES: Map<Int, StoreOp> = StoreOp.entries.associateBy { it.opcode }
+
+private val VECTOR_OPS: Map<UInt, Instruction> =
+    VectorOp.entries.associate { it.opcode.toUInt() to Instruction.Vector(it) }
+private val LANE_OPS: Map<UInt, LaneOp> = LaneOp.entries.associateBy { it.opcode.toUInt() }
+private val VECTOR_LOADS: Map<UInt, VectorLoadOp> = VectorLoadOp.entries.associateBy { it.opcode.toUInt() }
+private val LANE_ACCESSES: Map<UInt, LaneAccessOp> = LaneAccessOp.entries.associateBy { it.opcode.toUInt() }
 
 /**
  * Reads instructions up to the `end` that closes the expression, and returns them without it.
@@ -156,7 +166,7 @@ private fun ByteReader.readInstruction(
         OP_REF_NULL -> Instruction.RefNull(readReferenceType())
         OP_REF_FUNC -> Instruction.RefFunc(readU32())
         OP_PREFIX_MISC -> readMiscInstruction(at, dataCountKnown)
-        OP_PREFIX_VECTOR -> fail(DecodeError.InvalidOpcode, "vector instructions (0xfd) are not supported yet", at)
+        OP_PREFIX_VECTOR -> readVectorInstruction(at)
         else ->
             PLAIN[opcode]
                 ?: LOADS[opcode]?.let { Instruction.Load(it, align = readAlignment(), offset = readU32()) }
@@ -194,3 +204,19 @@ private fun ByteReader.readMiscInstruction(
                 ?: fail(DecodeError.InvalidOpcode, "illegal opcode ${hex(OP_PREFIX_MISC)} $code", at)
     }
 }
+
+// A lane index past the last lane is a byte like any other here; validation rejects it.
+private fun ByteReader.readVectorInstruction(at: Int): Instruction =
+    when (val code = readU32()) {
+        VECTOR_CONST -> Instruction.V128Const(low = readF64Bits(), high = readF64Bits())
+        VECTOR_SHUFFLE -> Instruction.Shuffle(low = readF64Bits(), high = readF64Bits())
+        VECTOR_STORE -> Instruction.VectorStore(align = readAlignment(), offset = readU32())
+        else ->
+            VECTOR_OPS[code]
+                ?: LANE_OPS[code]?.let { Instruction.Lane(it, lane = readByte()) }
+                ?: VECTOR_LOADS[code]?.let { Instruction.VectorLoad(it, align = readAlignment(), offset = readU32()) }
+                ?: LANE_ACCESSES[code]?.let {
+                    Instruction.LaneAccess(it, align = readAlignment(), offset = readU32(), lane = readByte())
+                }
+                ?: fail(DecodeError.InvalidOpcode, "illegal opcode ${hex(OP_PREFIX_VECTOR)} $code", at)
+    }

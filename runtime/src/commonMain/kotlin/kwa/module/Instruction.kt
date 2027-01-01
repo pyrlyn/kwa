@@ -232,6 +232,46 @@ public sealed interface Instruction {
     public data class Numeric(
         val op: NumericOp,
     ) : Instruction
+
+    /** A `v128` constant as its two 64-bit halves; lane 0 is in the low bits of [low]. */
+    public data class V128Const(
+        val low: Long,
+        val high: Long,
+    ) : Instruction
+
+    /** A vector operator without immediates. */
+    public data class Vector(
+        val op: VectorOp,
+    ) : Instruction
+
+    /** `i8x16.shuffle`: sixteen lane indices, one in each byte, lane 0 in the low byte of [low]. */
+    public data class Shuffle(
+        val low: Long,
+        val high: Long,
+    ) : Instruction
+
+    public data class Lane(
+        val op: LaneOp,
+        val lane: Int,
+    ) : Instruction
+
+    public data class VectorLoad(
+        val op: VectorLoadOp,
+        val align: UInt,
+        val offset: UInt,
+    ) : Instruction
+
+    public data class VectorStore(
+        val align: UInt,
+        val offset: UInt,
+    ) : Instruction
+
+    public data class LaneAccess(
+        val op: LaneAccessOp,
+        val align: UInt,
+        val offset: UInt,
+        val lane: Int,
+    ) : Instruction
 }
 
 /** A constant expression: the initializer of a global, or the offset or an item of a segment. */

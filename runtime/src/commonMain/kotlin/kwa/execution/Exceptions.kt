@@ -24,7 +24,7 @@ public class TagInstance internal constructor(
 /** An exception of a guest: its tag and the values it was thrown with. */
 public class ExceptionInstance internal constructor(
     public val tag: TagInstance,
-    /** One slot per value. An `exnref` is kept in [references] instead, as its slot can be reused. */
+    /** The values; see [slotCount]. An `exnref` is kept in [references] instead, as its slot can be reused. */
     private val slots: LongArray,
     private val references: Array<ExceptionInstance?>?,
 ) {
@@ -37,7 +37,7 @@ public class ExceptionInstance internal constructor(
                 if (type == ValueType.ExnRef) {
                     Value.ExnRef(references!![index])
                 } else {
-                    tag.store.fromSlot(type, slots[index])
+                    tag.store.fromSlot(type, slots[index], high(index))
                 }
             }
 
@@ -48,6 +48,12 @@ public class ExceptionInstance internal constructor(
         } else {
             slots[index]
         }
+
+    /** The high half of the vector at [index], and zero for any other value. */
+    internal fun high(index: Int): Long {
+        val types = tag.type.parameters
+        return if (types[index] == ValueType.V128) slots[types.size + index] else 0L
+    }
 }
 
 /**
@@ -60,20 +66,19 @@ public class GuestException(
     public val exception: ExceptionInstance,
 ) : Exception("uncaught exception")
 
-/** An exception with [tag] whose values are the slots of [values] from [from] on. */
+/** An exception with [tag] whose values are [slots]; see [slotCount]. The exception keeps the array. */
 internal fun newException(
     tag: TagInstance,
-    values: LongArray,
-    from: Int,
+    slots: LongArray,
 ): ExceptionInstance {
     val types = tag.type.parameters
     val references =
         if (ValueType.ExnRef in types) {
-            Array(types.size) { if (types[it] == ValueType.ExnRef) tag.store.exceptions[values[from + it]] else null }
+            Array(types.size) { if (types[it] == ValueType.ExnRef) tag.store.exceptions[slots[it]] else null }
         } else {
             null
         }
-    return ExceptionInstance(tag, values.copyOfRange(from, from + types.size), references)
+    return ExceptionInstance(tag, slots, references)
 }
 
 /**
