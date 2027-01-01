@@ -191,7 +191,7 @@ nothing (the system caches the check by content) and cost about 6 ms of hashing,
 
 - On: compile with `kwa compile` (or `compileArtifact`), then run with
   `kwa run --allow-precompiled <file.cwasm>` (or pass `precompiled` to `instantiate`).
-  `--max-memory` applies to native code as well, and so do WASI commands and the WASI options
+  `--max-memory` and `--max-table-elements` apply to native code as well, and so do WASI commands and the WASI options
   ([[wasi]]): the WASI imports are host functions that native code reaches through its
   call callback, and `proc_exit` crosses native frames like a trap.
 - Off: run the `.wasm` file as before. Nothing changes for code that does not pass `precompiled`;
@@ -298,7 +298,12 @@ hyperfine -N -w 2 -r 10 \
 - Needs clang at compile time; there is no built-in code generator (decision 0007).
 - Two targets: `arm64-apple-macosx11.0.0` and `x86_64-unknown-linux-gnu`. An artifact runs only on
   the target and engine version that built it.
-- No gas metering in native code; no interruption of native code other than a trap.
+- No gas metering in native code; no interruption of native code other than a trap. Checks at every
+  loop header would be needed in the generated code. Until then `instantiate` refuses an artifact in
+  a store with `gas` or `interruptible`, and `kwa run` refuses `--gas` with `--allow-precompiled`,
+  so a limit is never silently ignored. A store without them can run native code that loops
+  forever: use the interpreter for a guest that must be stoppable
+  ([[execution#Limits for guests|limits for guests]]).
 - Tables, references, `memory.init`/`data.drop` and functions with several results fall back to
   the interpreter. `call_indirect` always goes through the runtime (a callback per call).
 - Memory 0 only (KWA has no multi-memory yet, task T21).

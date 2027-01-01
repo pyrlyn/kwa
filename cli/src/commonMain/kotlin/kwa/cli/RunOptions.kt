@@ -4,6 +4,7 @@ import kwa.execution.StoreLimits
 
 internal const val OPTION_GAS = "--gas"
 internal const val OPTION_MAX_MEMORY = "--max-memory"
+internal const val OPTION_MAX_TABLE_ELEMENTS = "--max-table-elements"
 internal const val OPTION_DIR = "--dir"
 internal const val OPTION_MEMDIR = "--memdir"
 internal const val OPTION_ENV = "--env"
@@ -21,8 +22,8 @@ internal class DirectoryOption(
 )
 
 /**
- * The parsed operands of `kwa run`: [limits] from `--gas` and `--max-memory` (decision 0005), the
- * WASI setup from `--dir`, `--memdir` and `--env`, then the module. [export] is null for a WASI command, which runs `_start` with
+ * The parsed operands of `kwa run`: [limits] from `--gas`, `--max-memory` and
+ * `--max-table-elements` (decision 0005), the WASI setup from `--dir`, `--memdir` and `--env`, then the module. [export] is null for a WASI command, which runs `_start` with
  * [arguments] after the program name; otherwise [arguments] are the numbers passed to [export].
  */
 internal class RunOptions(
@@ -46,6 +47,7 @@ internal fun parseRunOptions(operands: List<String>): RunOptions {
     val environment = ArrayList<String>()
     var gas: Long? = null
     var maxMemory: Long? = null
+    var maxTableElements: Long? = null
     var precompiled = false
     var index = 0
     fun value(option: String): String =
@@ -63,6 +65,10 @@ internal fun parseRunOptions(operands: List<String>): RunOptions {
 
             OPTION_MAX_MEMORY -> {
                 maxMemory = count(option, maxMemory)
+            }
+
+            OPTION_MAX_TABLE_ELEMENTS -> {
+                maxTableElements = count(option, maxTableElements)
             }
 
             FLAG_ALLOW_PRECOMPILED -> {
@@ -95,7 +101,7 @@ internal fun parseRunOptions(operands: List<String>): RunOptions {
     if (precompiled && gas != null) {
         throw RunUsageException("$OPTION_GAS cannot be used with $FLAG_ALLOW_PRECOMPILED: native code does not meter gas")
     }
-    val limits = StoreLimits(maxMemoryBytes = maxMemory, gas = gas)
+    val limits = StoreLimits(maxMemoryBytes = maxMemory, gas = gas, maxTableElements = maxTableElements)
     return when {
         rest.isEmpty() -> RunOptions(limits, directories, environment, file, null, emptyList(), precompiled)
         rest.first() == END_OF_OPTIONS -> RunOptions(limits, directories, environment, file, null, rest.drop(1), precompiled)

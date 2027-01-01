@@ -72,6 +72,15 @@ private val MEMORY_MODULE =
         bytes(0x07, 0x08, 0x01, 0x04, 0x73, 0x69, 0x7A, 0x65, 0x00, 0x00) + // export "size"
         bytes(0x0A, 0x06, 0x01, 0x04, 0x00, 0x3F, 0x00, 0x0B) // code
 
+/** `(table 2 funcref) (func (export "grow") (result i32) (table.grow (ref.null func) (i32.const 1)))`. */
+private val TABLE_MODULE =
+    HEADER +
+        bytes(0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F) + // type
+        bytes(0x03, 0x02, 0x01, 0x00) + // function
+        bytes(0x04, 0x04, 0x01, 0x70, 0x00, 0x02) + // table
+        bytes(0x07, 0x08, 0x01, 0x04, 0x67, 0x72, 0x6F, 0x77, 0x00, 0x00) + // export "grow"
+        bytes(0x0A, 0x0B, 0x01, 0x09, 0x00, 0xD0, 0x70, 0x41, 0x01, 0xFC, 0x0F, 0x00, 0x0B) // code
+
 private const val BYTE_MASK = 0xFF
 private const val HEX_RADIX = 16
 private const val HEX_DIGITS_PER_BYTE = 2
@@ -211,12 +220,27 @@ class RunTest {
     }
 
     @Test
+    fun maxTableElementsRefusesALargerTableAndStopsGrowth() {
+        val files = mapOf("table.wasm" to TABLE_MODULE)
+        val small = RecordingIo(files)
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "--max-table-elements", "1", "table.wasm", "grow"), small))
+        assertContains(small.err.single(), "resource limit")
+        for ((cap, result) in listOf("2" to "-1", "3" to "2")) {
+            val io = RecordingIo(files)
+            assertEquals(EXIT_OK, runCli(listOf("run", "--max-table-elements", cap, "table.wasm", "grow"), io), "${io.err}")
+            assertEquals(listOf(result), io.out, "cap $cap")
+        }
+    }
+
+    @Test
     fun badRunOptionsAreUsageErrors() {
         for (args in listOf(
             listOf("run", "--gas"),
             listOf("run", "--gas", "lots", "add.wasm", "add"),
             listOf("run", "--gas", "-1", "add.wasm", "add"),
             listOf("run", "--gas", "1", "--gas", "2", "add.wasm", "add"),
+            listOf("run", "--max-table-elements", "-1", "add.wasm", "add"),
+            listOf("run", "--max-table-elements", "1", "--max-table-elements", "2", "add.wasm", "add"),
             listOf("run", "--fuel", "1", "add.wasm", "add"),
             // Without an export the module runs as a WASI command; with no module at all it is a usage error.
             listOf("run", "--gas", "1"),

@@ -175,6 +175,8 @@ Options, before the file (the WASI ones are in [[wasi#Running a program|wasi.md]
 - `--max-memory <bytes>`: caps each linear memory. A module whose memory starts larger fails with
   `trap: resource limit exceeded`; `memory.grow` past the cap returns -1. A cap below 65536 bytes
   gives a one-page memory with only that many bytes.
+- `--max-table-elements <n>`: caps the elements of all tables together. A module whose tables start
+  larger fails with `trap: resource limit exceeded`; `table.grow` past the cap returns -1.
 
 ```console
 $ kwa run --gas 100000 testdata/bench.wasm loop 1000000
@@ -188,7 +190,7 @@ error.
 
 - `--allow-precompiled`: the file is an artifact of [[#`kwa compile`|`kwa compile`]] rather than a
   module; its compiled functions run as native code ([[aot|AOT]]), WASI commands included.
-  `--max-memory` and the WASI options apply; `--gas` cannot be combined with it (native code does
+  `--max-memory`, `--max-table-elements` and the WASI options apply; `--gas` cannot be combined with it (native code does
   not meter), which is a usage error. An artifact that is malformed, or was built by another engine
   version, for another target or from another module, is refused with
   `kwa: <file>: cannot load artifact: <reason>` and exit status 1.
@@ -411,8 +413,8 @@ wasm-tools parse testdata/run.wat -o testdata/run.wasm
 
 ## Options
 
-`kwa run` takes `--gas` and `--max-memory` (see [[#`kwa run`|`kwa run`]]) and the WASI options
-`--dir`, `--memdir` and `--env` ([[wasi#Running a program|wasi.md]]); all are off unless given, and
+`kwa run` takes `--gas`, `--max-memory` and `--max-table-elements` (see
+[[#`kwa run`|`kwa run`]]) and the WASI options `--dir`, `--memdir` and `--env` ([[wasi#Running a program|wasi.md]]); all are off unless given, and
 a guest sees no host directory or variable that is not named. There are no environment variables or
 build options.
 
