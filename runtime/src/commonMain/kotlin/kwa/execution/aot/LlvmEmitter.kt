@@ -65,6 +65,9 @@ private fun instructionReason(
         is Instruction.TableCopy, is Instruction.TableGrow, is Instruction.TableSize, is Instruction.TableFill,
         -> "table instructions"
         is Instruction.MemoryInit, is Instruction.DataDrop -> "passive data segments"
+        is Instruction.V128Const, is Instruction.Vector, is Instruction.Shuffle, is Instruction.Lane,
+        is Instruction.VectorLoad, is Instruction.VectorStore, is Instruction.LaneAccess,
+        -> "vector instructions"
         else -> null
     }
 

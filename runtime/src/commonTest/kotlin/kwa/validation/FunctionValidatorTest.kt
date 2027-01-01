@@ -54,10 +54,13 @@ import kwa.module.Instruction.TableInit
 import kwa.module.Instruction.TableSet
 import kwa.module.Instruction.TableSize
 import kwa.module.Instruction.Unreachable
+import kwa.module.LaneOp
 import kwa.module.LoadOp
 import kwa.module.LocalGroup
 import kwa.module.NumericOp
 import kwa.module.StoreOp
+import kwa.module.VectorLoadOp
+import kwa.module.VectorOp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -574,6 +577,26 @@ class FunctionValidatorTest {
             ValidationError.AlignmentTooLarge,
             function(i32(0), i32(0), Store(StoreOp.I32Store16, 2u, 0u), around = withMemory),
         )
+    }
+
+    @Test
+    fun vectorInstructionsCheckOperandsLanesAndAlignment() {
+        val withMemory = testModule(memories = listOf(memory()))
+        val vector = Instruction.V128Const(0, 0)
+
+        fun lane(lane: Int) = function(vector, Instruction.Lane(LaneOp.I16x8ExtractLaneU, lane), Drop)
+
+        fun load(align: UInt) = function(i32(0), Instruction.VectorLoad(VectorLoadOp.V128Load, align, 0u), Drop, around = withMemory)
+        assertValid(function(vector, vector, Instruction.Vector(VectorOp.I8x16Add), Drop))
+        assertInvalid(ValidationError.TypeMismatch, function(vector, i32(0), Instruction.Vector(VectorOp.I8x16Add), Drop))
+        assertInvalid(ValidationError.TypeMismatch, function(vector, vector, Instruction.Vector(VectorOp.I8x16Shl), Drop))
+        assertValid(lane(7))
+        assertInvalid(ValidationError.InvalidLaneIndex, lane(8))
+        assertValid(function(vector, vector, Instruction.Shuffle(31, 0), Drop))
+        assertInvalid(ValidationError.InvalidLaneIndex, function(vector, vector, Instruction.Shuffle(0, 32), Drop))
+        assertValid(load(4u))
+        assertInvalid(ValidationError.AlignmentTooLarge, load(5u))
+        assertInvalid(ValidationError.UnknownMemory, function(i32(0), vector, Instruction.VectorStore(0u, 0u)))
     }
 
     @Test

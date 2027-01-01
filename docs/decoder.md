@@ -45,8 +45,8 @@ project enables.
 
 ## What is decoded
 
-The module structure of WebAssembly 2.0 plus local exception tag declarations, and the WebAssembly
-2.0 instructions without the vector (SIMD) ones:
+The module structure of WebAssembly 2.0 plus local exception tag declarations, and all WebAssembly
+2.0 instructions, the vector (SIMD) ones included:
 
 | Section | Result in `Module` |
 | --- | --- |
@@ -95,8 +95,8 @@ multi-value block types, bulk memory and reference types (`0xFC 8`–`17`, `ref.
 
 - **Validation** is a separate step: a decoded module can still be invalid, for example with an
   export that names a function that does not exist. See [[validation]].
-- **Vector instructions.** The `v128` value type is decoded, but every instruction with the `0xFD`
-  prefix is reported as `InvalidOpcode`. SIMD is task T11.
+- **Relaxed SIMD.** The instructions from `0xFD 0x100` on are reported as `InvalidOpcode`. A lane index is
+  a plain byte here; validation checks it.
 - **Custom sections.** They are kept but not interpreted, including the `name` section.
 - **Exception declarations only.** The tag section appears after memory and before global. This
   frontend step records local declarations; tag imports and exports, `try_table`, `throw`,

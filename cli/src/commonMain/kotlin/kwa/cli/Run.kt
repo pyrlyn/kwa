@@ -158,5 +158,6 @@ internal fun formatResult(value: Value): String =
         is Value.F32 -> value.value.toString()
         is Value.F64 -> value.value.toString()
         is Value.FuncRef -> if (value.function == null) "ref.null func" else "ref.func"
+        is Value.V128 -> "v128 i64x2 0x${value.low.toHexString()} 0x${value.high.toHexString()}"
         is Value.ExternRef -> if (value.reference == null) "ref.null extern" else "ref.extern"
     }

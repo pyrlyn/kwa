@@ -2,6 +2,9 @@ package kwa.execution
 
 import kwa.module.LoadOp
 import kwa.module.StoreOp
+import kwa.module.V128_BYTES
+import kwa.module.ValueType
+import kwa.module.VectorLoadOp
 
 /** The value stack starts this small and doubles on demand. */
 private const val INITIAL_STACK_SLOTS = 1024
@@ -48,6 +51,12 @@ internal class Interpreter(
 ) {
     private var stack = LongArray(INITIAL_STACK_SLOTS)
 
+    /**
+     * The high halves of the vectors in [stack], position by position; empty until a function that
+     * handles vectors runs, so that other code pays nothing. Next to a scalar it holds garbage.
+     */
+    private var high = EMPTY_SEGMENT
+
     // The caller's state, saved by each call.
     private var frameFunction = arrayOfNulls<WasmFunction>(INITIAL_FRAMES)
     private var framePc = IntArray(INITIAL_FRAMES)
@@ -65,10 +74,36 @@ internal class Interpreter(
         arguments: LongArray,
     ): LongArray {
         ensureStack(arguments.size.toLong())
-        arguments.copyInto(stack)
+        setSlots(0, entry.type.parameters, arguments)
         enter(entry, 0, 0)
         execute()
-        return stack.copyOf(entry.type.results.size)
+        return slots(0, entry.type.results)
+    }
+
+    /** The values of [types] in the registers from [base] on, as they cross to the host; see [slotCount]. */
+    private fun slots(
+        base: Int,
+        types: List<ValueType>,
+    ): LongArray {
+        val slots = stack.copyOfRange(base, base + types.size)
+        if (slotCount(types) == types.size) return slots
+        return slots + high.copyOfRange(base, base + types.size)
+    }
+
+    private fun setSlots(
+        base: Int,
+        types: List<ValueType>,
+        slots: LongArray,
+    ) {
+        slots.copyInto(stack, base, 0, types.size)
+        if (slotCount(types) == types.size) return
+        ensureHigh()
+        slots.copyInto(high, base, types.size, types.size * 2)
+    }
+
+    /** Gives every register a high half. */
+    private fun ensureHigh() {
+        if (high.size < stack.size) high = high.copyOf(stack.size)
     }
 
     private fun ensureStack(needed: Long) {
@@ -78,6 +113,7 @@ internal class Interpreter(
                 stack.copyOf(
                     maxOf(needed, stack.size.toLong() * GROWTH_FACTOR).coerceAtMost(MAX_STACK_SLOTS.toLong()).toInt(),
                 )
+            if (high.isNotEmpty()) ensureHigh()
         }
     }
 
@@ -91,6 +127,11 @@ internal class Interpreter(
         val code = callee.code
         ensureStack(base.toLong() + code.frameSize)
         code.frameInit.copyInto(stack, base + code.parameterCount)
+        if (code.vectors) {
+            ensureHigh()
+            val locals = base + code.parameterCount
+            high.fill(0L, locals, locals + code.frameInit.size)
+        }
 
         if (frameTop == frameFunction.size) {
             val size = frameTop * GROWTH_FACTOR
@@ -143,8 +184,7 @@ internal class Interpreter(
             }
 
             is HostFunction -> {
-                val arguments = stack.copyOfRange(base, base + callee.type.parameters.size)
-                store.callHost(callee, arguments).copyInto(stack, base)
+                setSlots(base, callee.type.results, store.callHost(callee, slots(base, callee.type.parameters)))
                 // The host may have blocked past the embedder's deadline.
                 store.checkInterruption()
                 returnPc
@@ -527,7 +567,7 @@ internal class Interpreter(
 
     /**
      * The comparisons, the other compare-and-branch forms, the other constant operand forms, the
-     * interruption checkpoint and [tableOrMemory]; returns the next pc.
+     * interruption checkpoint, [vector] and [tableOrMemory]; returns the next pc.
      */
     private fun other(
         op: Int,
@@ -643,11 +683,123 @@ internal class Interpreter(
                 pc + 1
             }
 
+            in OP_VECTOR_MOVE until OPCODE_COUNT -> {
+                vector(op, code, pc, fp)
+                pc + 1 + operandCount(op)
+            }
+
             else -> {
                 tableOrMemory(op, code, pc, regs, fp)
                 pc + 1 + operandCount(op)
             }
         }
+
+    /** A vector instruction at [pc]; its operands follow it in [code]. */
+    private fun vector(
+        op: Int,
+        code: IntArray,
+        pc: Int,
+        fp: Int,
+    ) {
+        val low = stack
+        val high = high
+        val first = fp + code[pc + 1]
+        val second = fp + code[pc + 2]
+        when (op) {
+            OP_VECTOR_MOVE -> {
+                low[first] = low[second]
+                high[first] = high[second]
+            }
+
+            OP_VECTOR_CONST -> {
+                low[first] = joined(code, pc + 2)
+                high[first] = joined(code, pc + 4)
+            }
+
+            OP_VECTOR_SELECT -> {
+                val chosen = if (low[fp + code[pc + 4]].toInt() != 0) second else fp + code[pc + 3]
+                low[first] = low[chosen]
+                high[first] = high[chosen]
+            }
+
+            OP_VECTOR_GLOBAL_GET -> {
+                val global = instance.globals[code[pc + 2]]
+                low[first] = global.slot
+                high[first] = global.high
+            }
+
+            OP_VECTOR_GLOBAL_SET -> {
+                val global = instance.globals[code[pc + 2]]
+                global.slot = low[first]
+                global.high = high[first]
+            }
+
+            OP_VECTOR_RESULTS -> {
+                high.copyInto(high, fp, first, first + code[pc + 2])
+            }
+
+            OP_VECTOR -> {
+                executeVector(VECTOR_OPS[code[pc + 5]], low, high, first, second, fp + code[pc + 3], fp + code[pc + 4])
+            }
+
+            OP_VECTOR_SHUFFLE -> {
+                executeShuffle(low, high, first, second, fp + code[pc + 3], joined(code, pc + 4), joined(code, pc + 6))
+            }
+
+            OP_EXTRACT_LANE -> {
+                val lane = LANE_OPS[code[pc + 4]]
+                low[first] = laneSlot(lane, extractLane(low[second], high[second], lane.laneBits, code[pc + 3]))
+            }
+
+            OP_REPLACE_LANE -> {
+                val lane = LANE_OPS[code[pc + 5]]
+                replaceLane(low, high, first, second, lane.laneBits, code[pc + 4], low[fp + code[pc + 3]])
+            }
+
+            OP_VECTOR_LOAD -> {
+                loadVector(VECTOR_LOAD_OPS[code[pc + 4]], first, low[second], code[pc + 3])
+            }
+
+            OP_VECTOR_STORE -> {
+                val memory = memory
+                val at = address(low[first], code[pc + 3], V128_BYTES, memory)
+                writeLittleEndian(memory.bytes, at, Long.SIZE_BYTES, low[second])
+                writeLittleEndian(memory.bytes, at + Long.SIZE_BYTES, Long.SIZE_BYTES, high[second])
+            }
+
+            OP_LOAD_LANE -> {
+                val memory = memory
+                val bytes = code[pc + 6]
+                val at = address(low[second], code[pc + 4], bytes, memory)
+                val value = readLittleEndian(memory.bytes, at, bytes)
+                replaceLane(low, high, first, fp + code[pc + 3], bytes * BITS_PER_BYTE, code[pc + 5], value)
+            }
+
+            OP_STORE_LANE -> {
+                val memory = memory
+                val bytes = code[pc + 5]
+                val at = address(low[first], code[pc + 3], bytes, memory)
+                val value = extractLane(low[second], high[second], bytes * BITS_PER_BYTE, code[pc + 4])
+                writeLittleEndian(memory.bytes, at, bytes, value)
+            }
+        }
+    }
+
+    private fun loadVector(
+        op: VectorLoadOp,
+        to: Int,
+        address: Long,
+        offset: Int,
+    ) {
+        val memory = memory
+        val at = address(address, offset, op.bytes, memory)
+        if (op == VectorLoadOp.V128Load) {
+            stack[to] = readLittleEndian(memory.bytes, at, Long.SIZE_BYTES)
+            high[to] = readLittleEndian(memory.bytes, at + Long.SIZE_BYTES, Long.SIZE_BYTES)
+        } else {
+            executeVectorLoad(op, stack, high, to, readLittleEndian(memory.bytes, at, op.bytes))
+        }
+    }
 
     private val memory: MemoryInstance get() = instance.memories[0]
 
@@ -802,6 +954,12 @@ internal class Interpreter(
         }
     }
 }
+
+/** The 64-bit number that [code] holds at [at], low 32 bits first. */
+private fun joined(
+    code: IntArray,
+    at: Int,
+): Long = code[at].toUnsignedLong() or (code[at + 1].toLong() shl Int.SIZE_BITS)
 
 /** The effective address of an access of [bytes] bytes at [base] plus [offset], both unsigned; traps when it is out of bounds. */
 private fun address(

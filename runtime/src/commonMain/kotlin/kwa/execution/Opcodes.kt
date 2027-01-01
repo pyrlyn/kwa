@@ -1,8 +1,11 @@
 package kwa.execution
 
+import kwa.module.LaneOp
 import kwa.module.LoadOp
 import kwa.module.NumericOp
 import kwa.module.StoreOp
+import kwa.module.VectorLoadOp
+import kwa.module.VectorOp
 
 // The interpreter's register bytecode (decision 0004). A compiled function is a flat IntArray: an
 // opcode followed by its operands. A register operand is a slot index relative to the running
@@ -275,8 +278,51 @@ internal const val OP_GAS = OP_I64_STORE_IMM + 1
 /** Traps when the host has requested an interruption; only in the code of an interruptible store. */
 internal const val OP_INTERRUPT = OP_GAS + 1
 
+// The vector instructions (decision 0010). A vector is in one register like any other value, with
+// its high half at the same position of a second array.
+
+/** `r-result r-source`: copies both halves. Every move of a function that handles vectors. */
+internal const val OP_VECTOR_MOVE = OP_INTERRUPT + 1
+
+/** `r-result low-0 low-1 high-0 high-1`: a constant, 32 bits at a time. */
+internal const val OP_VECTOR_CONST = OP_VECTOR_MOVE + 1
+
+/** `r-result r-first r-second r-condition`: like `select`, both halves. */
+internal const val OP_VECTOR_SELECT = OP_VECTOR_CONST + 1
+
+/** `r-result global`, `r-source global`. */
+internal const val OP_VECTOR_GLOBAL_GET = OP_VECTOR_SELECT + 1
+internal const val OP_VECTOR_GLOBAL_SET = OP_VECTOR_GLOBAL_GET + 1
+
+/** `r-first count`: copies the high halves of the results to the frame base, before the `return` that copies the low ones. */
+internal const val OP_VECTOR_RESULTS = OP_VECTOR_GLOBAL_SET + 1
+
+/** `r-result r-a r-b r-c operator`: a [VectorOp]; unused operands repeat the first. */
+internal const val OP_VECTOR = OP_VECTOR_RESULTS + 1
+
+/** `r-result r-first r-second indices-0 indices-1 indices-2 indices-3`. */
+internal const val OP_VECTOR_SHUFFLE = OP_VECTOR + 1
+
+/** `r-result r-vector lane operator`. */
+internal const val OP_EXTRACT_LANE = OP_VECTOR_SHUFFLE + 1
+
+/** `r-result r-vector r-value lane operator`. */
+internal const val OP_REPLACE_LANE = OP_EXTRACT_LANE + 1
+
+/** `r-result r-address offset operator`. */
+internal const val OP_VECTOR_LOAD = OP_REPLACE_LANE + 1
+
+/** `r-address r-value offset`. */
+internal const val OP_VECTOR_STORE = OP_VECTOR_LOAD + 1
+
+/** `r-result r-address r-vector offset lane bytes`. */
+internal const val OP_LOAD_LANE = OP_VECTOR_STORE + 1
+
+/** `r-address r-vector offset lane bytes`. */
+internal const val OP_STORE_LANE = OP_LOAD_LANE + 1
+
 /** One past the last opcode. */
-internal const val OPCODE_COUNT = OP_INTERRUPT + 1
+internal const val OPCODE_COUNT = OP_STORE_LANE + 1
 
 /** The comparison that holds for `(b, a)` exactly when comparison `c` holds for `(a, b)`. */
 internal val SWAPPED_COMPARISON: IntArray =
@@ -359,6 +405,12 @@ internal fun operandCount(op: Int): Int =
         OP_CALL_INDIRECT, OP_SELECT, OP_TABLE_GROW, OP_TABLE_FILL, OP_MEMORY_INIT, OP_LOAD, OP_STORE, OP_BINARY -> 4
         OP_TABLE_COPY, OP_TABLE_INIT -> 5
         in OP_FIRST_SPECIALIZED_BINARY until OP_GAS -> 3
+        OP_VECTOR_MOVE, OP_VECTOR_GLOBAL_GET, OP_VECTOR_GLOBAL_SET, OP_VECTOR_RESULTS -> 2
+        OP_VECTOR_STORE -> 3
+        OP_VECTOR_SELECT, OP_EXTRACT_LANE, OP_VECTOR_LOAD -> 4
+        OP_VECTOR_CONST, OP_VECTOR, OP_REPLACE_LANE, OP_STORE_LANE -> 5
+        OP_LOAD_LANE -> 6
+        OP_VECTOR_SHUFFLE -> 7
         else -> throw IllegalArgumentException("unknown opcode $op")
     }
 
@@ -430,6 +482,20 @@ internal fun opcodeName(op: Int): String =
         OP_I64_STORE_IMM -> "i64.store_imm"
         OP_GAS -> "gas"
         OP_INTERRUPT -> "interrupt"
+        OP_VECTOR_MOVE -> "v128.move"
+        OP_VECTOR_CONST -> "v128.const"
+        OP_VECTOR_SELECT -> "v128.select"
+        OP_VECTOR_GLOBAL_GET -> "v128.global.get"
+        OP_VECTOR_GLOBAL_SET -> "v128.global.set"
+        OP_VECTOR_RESULTS -> "v128.results"
+        OP_VECTOR -> "vector"
+        OP_VECTOR_SHUFFLE -> "i8x16.shuffle"
+        OP_EXTRACT_LANE -> "extract_lane"
+        OP_REPLACE_LANE -> "replace_lane"
+        OP_VECTOR_LOAD -> "v128.load"
+        OP_VECTOR_STORE -> "v128.store"
+        OP_LOAD_LANE -> "v128.load_lane"
+        OP_STORE_LANE -> "v128.store_lane"
         else -> "unknown($op)"
     }
 
@@ -450,14 +516,22 @@ internal fun disassemble(function: CompiledFunction): List<String> {
                 OP_UNARY, OP_BINARY -> NUMERIC_OPS[operands.last()].mnemonic
                 OP_LOAD -> LOAD_OPS[operands.last()].mnemonic
                 OP_STORE -> STORE_OPS[operands.last()].mnemonic
+                OP_VECTOR -> VECTOR_OPS[operands.last()].mnemonic
+                OP_EXTRACT_LANE, OP_REPLACE_LANE -> LANE_OPS[operands.last()].mnemonic
+                OP_VECTOR_LOAD -> VECTOR_LOAD_OPS[operands.last()].mnemonic
                 else -> opcodeName(op)
             }
-        val shown = if (op in OP_LOAD..OP_STORE || op in OP_UNARY..OP_BINARY) operands.dropLast(1) else operands
+        val shown = if (namesOperator(op)) operands.dropLast(1) else operands
         lines += "$pc: $name" + if (shown.isEmpty()) "" else " " + shown.joinToString(" ")
         pc += 1 + count
     }
     return lines
 }
+
+/** Whether the last operand of [op] is an operator rather than a register or a number. */
+private fun namesOperator(op: Int): Boolean =
+    op in OP_LOAD..OP_STORE || op in OP_UNARY..OP_BINARY || op == OP_VECTOR ||
+        op == OP_EXTRACT_LANE || op == OP_REPLACE_LANE || op == OP_VECTOR_LOAD
 
 /** `br_table`'s operands before its targets: the index register and the target count. */
 internal const val BR_TABLE_FIXED_OPERANDS = 2
@@ -466,3 +540,6 @@ internal const val BR_TABLE_FIXED_OPERANDS = 2
 internal val LOAD_OPS: Array<LoadOp> = LoadOp.entries.toTypedArray()
 internal val STORE_OPS: Array<StoreOp> = StoreOp.entries.toTypedArray()
 internal val NUMERIC_OPS: Array<NumericOp> = NumericOp.entries.toTypedArray()
+internal val VECTOR_OPS: Array<VectorOp> = VectorOp.entries.toTypedArray()
+internal val LANE_OPS: Array<LaneOp> = LaneOp.entries.toTypedArray()
+internal val VECTOR_LOAD_OPS: Array<VectorLoadOp> = VectorLoadOp.entries.toTypedArray()

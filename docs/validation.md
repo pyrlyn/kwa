@@ -147,8 +147,7 @@ A new rule, or a bug fix, comes with a unit test that fails without it.
 - Validation stops at the first error; it does not collect several.
 - Errors in a function body are located by instruction number, not by byte offset: the module model
   does not keep offsets.
-- SIMD is not supported. The `v128` value type is accepted in types, but every vector instruction is
-  rejected by the decoder, so no function can do anything with such a value. SIMD is task T11.
+- Relaxed SIMD is not supported. A lane index past the last lane is `InvalidLaneIndex`.
 - A local exception tag declaration must name an existing function type with no results. Its
   parameters may be any already-supported value type. This does not validate or execute exception
   handling instructions, or support tag imports/exports.

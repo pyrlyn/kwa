@@ -197,15 +197,15 @@ the runner-up is Wasmtime with Pulley (0.4–1.2 MB, full feature set, about 10�
 | Executable | 39.6 MB CLI, 0.4–1.2 MB minimal embedding | ~64 KiB code | 1.38 MB stripped CLI with the Kotlin/Native runtime |
 | Peak RSS | 9.5–35 MB (local) | ~10 KiB minimum (published) | 7.8–16.7 MB (local) |
 | Memory limit | 4 GiB (wasm32), memory64 | Configurable, also below 64 KiB | ~2 GiB: a `ByteArray` holds fewer than 2^31 bytes |
-| SIMD | Yes | No | No (T11) |
+| SIMD | Yes | No | Yes, without host SIMD (T11) |
 | WASI | 0.1, 0.2, `wasi:http` | 0.1 | No (T05) |
 | AOT / JIT | Both | Neither | Neither (T17, T18) |
 | DWARF | Transforms guest DWARF for LLDB/GDB (`-D debug-info`) | Name section only | None (T13) |
 | Fuel / interruption | Fuel, epochs | Gas metering | None (T16) |
 | Runs without JIT (iOS) | Pulley | Yes | Yes |
-| Spec conformance | Full test suite | Passes the spec test suite | All 25 241 executing assertions of the 2.0 suite without SIMD |
+| Spec conformance | Full test suite | Passes the spec test suite | All 50 050 executing commands of the 2.0 suite, SIMD included |
 
-**Is the current level enough?** For correctness, yes: the 2.0 core suite without SIMD passes, and
+**Is the current level enough?** For correctness, yes: the 2.0 core suite passes, and
 cold start and memory are already in Wasmtime's range. For the two target uses, no:
 
 - **Servers.** 58–170× behind Cranelift rules KWA out for compute-bound requests until it has a
@@ -225,7 +225,8 @@ In order of impact on the two axes; the task ids are the README's.
 3. **Fuel and limits (T16)**: a server cannot run untrusted guests without interruption.
 4. **AOT (T17)** for the server axis: the only way to close a 58–170× gap. The `.cwasm` model
    (compile once, map at start-up) also keeps cold start low.
-5. **SIMD (T11)**: BLAKE3, JSON and image code compiled with `simd128` is common.
+5. **SIMD (T11)**: BLAKE3, JSON and image code compiled with `simd128` is common. It runs now, lane by lane;
+   host SIMD and AOT are left.
 6. **Memory beyond 2 GiB**: a linear memory backed by native memory (Kotlin/Native `nativeHeap` or
    `mmap`) instead of a `ByteArray`, which also allows guard pages instead of a bounds check on every
    access.

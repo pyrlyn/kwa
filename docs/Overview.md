@@ -21,7 +21,7 @@ command-line tool, `kwa`.
 
 ## What works today
 
-- **Decoding.** WebAssembly 2.0 binaries without SIMD; malformed input is rejected with a reason
+- **Decoding.** WebAssembly 2.0 binaries; malformed input is rejected with a reason
   and a byte offset. See [[decoder]].
 - **Validation.** Modules are checked against the specification's type system. See
   [[validation]].
@@ -34,7 +34,7 @@ command-line tool, `kwa`.
 - **WASI preview 1.** `kwa run` runs WASI commands with host or in-memory directories,
   environment variables and arguments. See [[wasi]].
 - **Tests.** Unit tests, a smoke test of the built executable, the official WebAssembly core
-  tests outside `simd/` (interpreted and compiled ahead of time), the official WASI preview 1
+  tests (interpreted and compiled ahead of time), the official WASI preview 1
   tests and a guest program compared with wasmtime. See [[usage#Tests|tests]].
 
 The CLI, AOT and all WASI host services run on Apple Silicon macOS and x86_64 Linux. On Windows x64
@@ -47,7 +47,7 @@ The README's [phased roadmap](../README.md#phased-roadmap) and
 [implementation task list](../README.md#implementation-task-list) hold the plan. Not implemented
 yet, among others:
 
-- SIMD (`v128`), task T11; `simd/` is the one entry of `testdata/spec-skip.txt`.
+- Host SIMD for vector instructions, which run lane by lane, and relaxed SIMD (the rest of T11).
 - The exception-handling proposal (T10), WasmGC (T06, T07), threads (T12).
 - The Component Model, WASI preview 2 and `wasi:http` (T20); the steps are in
   [[wasi#Preview 2, the Component Model and `wasi:http`|wasi.md]].

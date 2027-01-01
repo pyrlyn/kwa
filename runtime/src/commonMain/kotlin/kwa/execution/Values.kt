@@ -39,6 +39,14 @@ public sealed interface Value {
         public val value: Double get() = Double.fromBits(bits)
     }
 
+    /** A 128-bit vector as its two 64-bit halves; lane 0 is in the low bits of [low]. */
+    public data class V128(
+        val low: Long,
+        val high: Long,
+    ) : Value {
+        override val type: ValueType get() = ValueType.V128
+    }
+
     /** A function reference; null is `ref.null func`. */
     public data class FuncRef(
         val function: FunctionInstance?,
@@ -67,7 +75,7 @@ public sealed interface Value {
                 ValueType.F64 -> F64(0)
                 ValueType.FuncRef -> FuncRef(null)
                 ValueType.ExternRef -> ExternRef(null)
-                ValueType.V128 -> throw UnsupportedOperationException("v128 values are not supported")
+                ValueType.V128 -> V128(0, 0)
             }
     }
 }

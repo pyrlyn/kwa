@@ -131,7 +131,7 @@ public fun Store.instantiate(
         instance.functions += register(WasmFunction(module.types[typeIndex.toInt()], instance, module.code[index]))
     }
     for (global in module.globals) {
-        instance.globals += GlobalInstance(this, global.type, evaluate(instance, global.init))
+        instance.globals += GlobalInstance(this, global.type, evaluate(instance, global.init), evaluateHigh(instance, global.init))
     }
     for (type in module.tables) {
         val table = TableInstance(this, type)
@@ -274,10 +274,22 @@ private fun evaluate(
         is Instruction.I64Const -> instruction.value
         is Instruction.F32Const -> instruction.bits.toLong()
         is Instruction.F64Const -> instruction.bits
+        is Instruction.V128Const -> instruction.low
         is Instruction.RefNull -> NULL_REFERENCE
         is Instruction.RefFunc -> instance.functions[instruction.function.toInt()].address.toLong()
         is Instruction.GlobalGet -> instance.globals[instruction.global.toInt()].slot
         else -> throw IllegalStateException("not a constant instruction: $instruction")
+    }
+
+/** The high half of a constant expression of type `v128`, and zero for any other. */
+private fun evaluateHigh(
+    instance: ModuleInstance,
+    expression: ConstExpression,
+): Long =
+    when (val instruction = expression.instructions.single()) {
+        is Instruction.V128Const -> instruction.high
+        is Instruction.GlobalGet -> instance.globals[instruction.global.toInt()].high
+        else -> 0L
     }
 
 /** `table.init`: copies [count] items from [source] at [from] to [table] at [to], or traps without writing. */

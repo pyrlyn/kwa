@@ -212,13 +212,14 @@ A function stays in the interpreter, with the reason `kwa compile` prints, when 
 
 | Reason | Example |
 | --- | --- |
-| `a parameter, result or local of type funcref/externref` | functions that pass references |
+| `a parameter, result or local of type funcref/externref/v128` | functions that pass references or vectors |
 | `more locals than a frame holds` | parameters plus declared locals above `MAX_STACK_SLOTS`; calling it traps with `call stack exhausted` |
 | `more than one result` | `(result i32 i64)`; multi-value *blocks* are compiled |
 | `reference instructions` | `ref.null`, `ref.is_null`, `ref.func` |
 | `table instructions` | `table.get`, `table.set`, `table.size`, `table.grow`, `table.fill`, `table.copy`, `table.init`, `elem.drop` |
 | `passive data segments` | `memory.init`, `data.drop` |
-| `select of type …`, `a block of type …`, `a call or block with a value of type …` | references on the operand stack |
+| `vector instructions` | every `v128` instruction |
+| `select of type …`, `a block of type …`, `a call or block with a value of type …` | references or vectors on the operand stack |
 
 Such a function is still called directly from native code (through the call callback) and can call
 native code itself; only its own body is interpreted.

@@ -101,6 +101,11 @@ internal const val OP_PREFIX_MISC = 0xFC
 /** Introduces the vector instructions, which are not supported yet. */
 internal const val OP_PREFIX_VECTOR = 0xFD
 
+/** The vector instructions of a shape of their own; the others are in the operator enums. */
+internal val VECTOR_STORE = 0x0Bu
+internal val VECTOR_CONST = 0x0Cu
+internal val VECTOR_SHUFFLE = 0x0Du
+
 // Codes after OP_PREFIX_MISC. The codes below these are the saturating truncations of NumericOp.
 internal const val MISC_MEMORY_INIT: UInt = 8u
 internal const val MISC_DATA_DROP: UInt = 9u

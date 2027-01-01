@@ -298,20 +298,19 @@ execution, per script: passed failed script
     50      0 unwind.wast
    155 executed: action
     15 executed: assert_exhaustion
- 21453 executed: assert_return
-  2354 executed: assert_trap
+ 45734 executed: assert_return
+  2408 executed: assert_trap
     34 executed: assert_uninstantiable
     83 executed: assert_unlinkable
-  1126 executed: module
-    21 executed: register
-   581 not run: text format
-  1477 passed: assert_invalid
+  1599 executed: module
+    22 executed: register
+  1091 not run: text format
+  2146 passed: assert_invalid
    719 passed: assert_malformed
     34 passed: assert_uninstantiable
     83 passed: assert_unlinkable
-  1126 passed: module
-    90 scripts run
-    58 scripts skipped
+  1599 passed: module
+   148 scripts run
 spec: ok
 ```
 
@@ -335,7 +334,7 @@ The script exits with 1 and lists each mismatch as `FAIL <script>:<line>: …` w
 differs, when `kwa` gives no answer for a file or command (a crash), when a script takes longer
 than 600 seconds, or when a script cannot be converted.
 
-Not run, and counted in the summary: `assert_malformed` with a module in the text format (581
+Not run, and counted in the summary: `assert_malformed` with a module in the text format (1091
 commands), because KWA has no text parser.
 
 Options:
@@ -350,10 +349,9 @@ Options:
   them by hand. Each `FAIL` line ends with the file's path inside that directory.
 
 `testdata/spec-skip.txt` lists what is deliberately not run, one entry per line with a reason: a
-directory (`simd/`), a script (`names.wast`) or one command of a script by its line
+directory (`proposals/`), a script (`names.wast`) or one command of a script by its line
 (`names.wast:12`). Upstream tests are never edited to make them pass. An entry that no longer
-matches anything fails a full run, so the list cannot go stale. Today it holds one entry: `simd/`,
-until task T11.
+matches anything fails a full run, so the list cannot go stale. Today it is empty.
 
 CI uses `wasm-tools` 1.263.0; another version may convert the scripts differently.
 
@@ -392,6 +390,6 @@ build options.
 - `validate` stops at the first error of each file.
 - The file is read into memory in one piece; a file larger than 1 GiB is refused.
 - Only the features listed in [[decoder]] are decoded. A module that uses anything
-  else, SIMD included, is reported as malformed.
+  else, relaxed SIMD included, is reported as malformed.
 - Windows CI executes the embeddable runtime's unit tests, including WASI clocks and randomness.
   The Windows CLI and native filesystem/stream backends are not available.

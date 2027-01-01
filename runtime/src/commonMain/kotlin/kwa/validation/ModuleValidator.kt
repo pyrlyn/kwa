@@ -178,6 +178,7 @@ private class ModuleValidator(
                     is Instruction.I64Const -> ValueType.I64
                     is Instruction.F32Const -> ValueType.F32
                     is Instruction.F64Const -> ValueType.F64
+                    is Instruction.V128Const -> ValueType.V128
                     is Instruction.RefNull -> instruction.type.also { requireReferenceType(it, where) }
                     is Instruction.RefFunc -> {
                         module.functionSpace.at(instruction.function)

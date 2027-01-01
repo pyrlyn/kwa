@@ -2,6 +2,7 @@ package kwa.execution.aot
 
 import kwa.execution.mainFunction
 import kwa.module.Instruction
+import kwa.module.LaneOp
 import kwa.module.LocalGroup
 import kwa.module.NumericOp
 import kwa.module.ConstExpression
@@ -50,6 +51,9 @@ class LlvmEmitterTest {
     fun unsupportedFunctionsAreLeftToTheInterpreter() {
         val references = mainFunction(Instruction.RefNull(ValueType.FuncRef), Instruction.Drop)
         assertEquals(mapOf(0 to "reference instructions"), emitLlvmModule(references, TRIPLE).fallbacks)
+        val vector =
+            mainFunction(Instruction.V128Const(0, 0), Instruction.Lane(LaneOp.I32x4ExtractLane, 0), results = listOf(ValueType.I32))
+        assertEquals("vector instructions", unsupportedReason(vector, vector.types[0], vector.code[0]))
         val twoResults =
             mainFunction(Instruction.I32Const(1), Instruction.I32Const(2), results = listOf(ValueType.I32, ValueType.I32))
         assertEquals("more than one result", unsupportedReason(twoResults, twoResults.types[0], twoResults.code[0]))
