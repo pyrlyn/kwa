@@ -159,6 +159,8 @@ internal class Interpreter(
         } catch (thrown: GuestException) {
             return unwind(thrown.exception, returnPc - 1)
         }
+        // The results are in registers of the running frame, so an `exnref` among them is found.
+        store.exceptions.collectIfCrowded()
         return returnPc
     }
 
@@ -175,7 +177,6 @@ internal class Interpreter(
 
             is HostFunction -> {
                 store.callHost(callee, arguments).copyInto(stack, base)
-                store.exceptions.collectIfCrowded()
                 // The host may have blocked past the embedder's deadline.
                 store.checkInterruption()
             }

@@ -470,6 +470,31 @@ class ExceptionsTest {
     }
 
     @Test
+    fun aTailCallOutOfTheEntryFrameKeepsTheExceptionItReturns() {
+        // The entry frame has no registers, so the search for unused handles cannot find the result.
+        val store = Store()
+        val tag = store.tag(PROCEDURE)
+        val kept = Value.ExnRef(store.exception(tag))
+        val type = FunctionType(emptyList(), listOf(ExnRef))
+        val host =
+            store.hostFunction(type) {
+                repeat(MANY) { store.exceptions.slotOf(store.exception(tag)) }
+                listOf(kept)
+            }
+        val module =
+            mainFunction(
+                ReturnCall(0u),
+                results = type.results,
+                around =
+                    testModule(
+                        types = listOf(type),
+                        imports = listOf(Import("env", "f", ImportDescriptor.Function(1u))),
+                    ),
+            )
+        assertEquals(listOf<Value>(kept), instantiateValid(module, store) { _, _ -> host }.invoke(MAIN))
+    }
+
+    @Test
     fun tablesAndGlobalsKeepTheirExceptions() {
         val store = Store()
         val tag = store.tag(PROCEDURE)
