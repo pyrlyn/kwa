@@ -88,6 +88,8 @@ jobs:
         run: mise run wasi -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
       - name: WASI guest against wasmtime
         run: mise run wasi-guests -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
+      - name: Generated modules against wasmtime
+        run: mise run fuzz -- cli/build/bin/linuxX64/releaseExecutable/kwa.kexe
   macosArm64:
     name: macosArm64
     needs: linuxX64

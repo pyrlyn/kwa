@@ -157,7 +157,7 @@ kwa: testdata/run.wasm: trap: integer divide by zero
   (`-1` and `4294967295` are the same `i32`); floats use Kotlin's notation (`1.5`, `1e10`, `NaN`,
   `Infinity`). Reference parameters cannot be passed.
 - Results: integers are printed signed, floats in Kotlin's notation, references as `ref.null func`,
-  `ref.func`, `ref.null extern` or `ref.extern`.
+  `ref.func`, `ref.null extern` or `ref.extern`. A printed float reads back as the same number.
 - Only the WASI imports are provided, so a module that imports anything else fails with
   `cannot link: unknown import: <module>.<name>`. A module that exports `memory` can use WASI from
   the called function too.
@@ -275,6 +275,38 @@ mise run wasi-guests -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
 
 `scripts/wasi.py` runs the official wasi-testsuite (preview 1), `scripts/wasi-guests.sh` a small
 Rust program; both can compare with Wasmtime. Both are described in [[wasi#Tests|wasi.md]].
+
+### Generated modules
+
+```sh
+mise run fuzz -- cli/build/bin/macosArm64/releaseExecutable/kwa.kexe
+scripts/fuzz.py <kwa> --seed 7 --count 5000 --seconds 1800 --save found   # a longer run of your own
+```
+
+`scripts/fuzz.py` looks for crashes and wrong results that the official tests do not reach. For each
+module:
+
+1. Two of three modules come from `wasm-tools smith`, which makes a valid module from random bytes,
+   with six exported functions of fixed names and types. Every second one of them is built not to
+   trap, as free ones mostly trap early. Generated loops and calls stop after a fixed amount of fuel.
+   They cover the whole instruction set, but their results seldom depend on what they computed. So
+   the third module holds random expressions over all numeric instructions, `select`, `if` and narrow
+   loads and stores, where every instruction counts for the result.
+2. `kwa run` and `wasmtime run --invoke` call each function with the same arguments, chosen from
+   edge values, each in a new process. Integers and floats are compared by their bits, any NaN equals
+   any other, and traps by their reason. How deep a guest may recurse is up to the engine, so
+   `call stack exhausted` equals everything.
+3. Up to three bytes of the module are changed. `kwa validate` and `wasm-tools validate` must then
+   agree whether it is valid, apart from the size limits of wasm-tools.
+
+A crash, a hang (30 seconds) or an unexpected message of `kwa` is a failure as well. The modules
+depend only on the seed (default 0), so a run repeats exactly. CI runs 300 modules, at most two
+minutes, on Linux after the WASI tests. `--save DIR` writes each failing module with the command that
+shows the difference; [testdata/fuzz](../testdata/fuzz/README.md) says how to keep it as a regression
+test.
+
+Limits: the comparison sees only returned values and traps, not memory and globals; functions with
+reference parameters, imports, SIMD and code compiled ahead of time are not covered.
 
 ### Official core tests
 

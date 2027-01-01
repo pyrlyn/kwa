@@ -119,10 +119,12 @@ The commands, options and exit statuses are documented in [[usage#Commands|usage
   `mingwX64Test`, or the CLI's `nativeTest`
   ([runtime/src/](../runtime/src), [cli/src/](../cli/src)).
 - [scripts/](../scripts): `smoke.sh` (end-to-end check of a built executable), `spec.py` (the
-  official core tests), `wasi.py` (the official WASI tests) and `wasi-guests.sh` (guest fixtures
-  compared with wasmtime). They are run through the tasks in [mise.toml](../mise.toml).
+  official core tests), `wasi.py` (the official WASI tests), `wasi-guests.sh` (guest fixtures
+  compared with wasmtime) and `fuzz.py` (generated modules compared with wasmtime). They are run
+  through the tasks in [mise.toml](../mise.toml).
 - [testdata/](../testdata): committed `.wasm` fixtures with their `.wat` sources, the skip lists
-  `spec-skip.txt` and `wasi-skip.txt`, and the Rust guest under `testdata/wasi/guest`.
+  `spec-skip.txt` and `wasi-skip.txt`, the Rust guest under `testdata/wasi/guest`, and modules that
+  once failed the fuzzer under `testdata/fuzz`.
 - `third_party/spec` and `third_party/wasi-testsuite`: the official test suites as submodules.
 
 How to run them is in [[usage#Tests|usage.md]].
