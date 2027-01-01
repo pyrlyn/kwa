@@ -7,7 +7,7 @@ tags:
 
 # Building and using KWA
 
-KWA is in Phase 1 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
+KWA is in Phase 3 of the [roadmap](../README.md#phased-roadmap): it decodes, validates and executes
 WebAssembly 2.0 modules (without SIMD) with an interpreter, and can compile them ahead of time to
 native code. How execution works is in [[execution]], ahead-of-time compilation in
 [[aot]].
