@@ -72,6 +72,19 @@ private val MEMORY_MODULE =
         bytes(0x07, 0x08, 0x01, 0x04, 0x73, 0x69, 0x7A, 0x65, 0x00, 0x00) + // export "size"
         bytes(0x0A, 0x06, 0x01, 0x04, 0x00, 0x3F, 0x00, 0x0B) // code
 
+/** testdata/exceptions.wasm: "double" throws a negative argument, "guard" catches it. */
+private val EXCEPTIONS_MODULE =
+    HEADER +
+        bytes(0x01, 0x0A, 0x02, 0x60, 0x01, 0x7F, 0x00, 0x60, 0x01, 0x7F, 0x01, 0x7F) + // type
+        bytes(0x03, 0x05, 0x04, 0x01, 0x01, 0x01, 0x01) + // function
+        bytes(0x0D, 0x03, 0x01, 0x00, 0x00) + // tag
+        bytes(0x07, 0x25, 0x04, 0x08, 0x6E, 0x65, 0x67, 0x61, 0x74, 0x69, 0x76, 0x65, 0x04, 0x00, 0x06, 0x64, 0x6F, 0x75) +
+        bytes(0x62, 0x6C, 0x65, 0x00, 0x01, 0x05, 0x67, 0x75, 0x61, 0x72, 0x64, 0x00, 0x02, 0x05, 0x6F, 0x75, 0x74, 0x65) +
+        bytes(0x72, 0x00, 0x03) + // export
+        bytes(0x0A, 0x34, 0x04, 0x10, 0x00, 0x20, 0x00, 0x41, 0x00, 0x48, 0x04, 0x40, 0x20, 0x00, 0x08, 0x00, 0x0B, 0x20) +
+        bytes(0x00, 0x0B, 0x09, 0x00, 0x20, 0x00, 0x10, 0x00, 0x41, 0x02, 0x6C, 0x0B, 0x0D, 0x00, 0x1F, 0x7F, 0x01, 0x00) +
+        bytes(0x00, 0x00, 0x20, 0x00, 0x10, 0x01, 0x0B, 0x0B, 0x09, 0x00, 0x20, 0x00, 0x10, 0x02, 0x41, 0x01, 0x6A, 0x0B) // code
+
 /** `(table 2 funcref) (func (export "grow") (result i32) (table.grow (ref.null func) (i32.const 1)))`. */
 private val TABLE_MODULE =
     HEADER +
@@ -122,6 +135,16 @@ class RunTest {
         assertEquals(EXIT_FAILURE, runCli(listOf("run", "trap.wasm", "trap"), io))
         assertEquals(listOf("kwa: trap.wasm: trap: unreachable"), io.err)
         assertTrue(io.out.isEmpty())
+    }
+
+    @Test
+    fun runReportsExceptionsNobodyCatches() {
+        val io = RecordingIo(mapOf("e.wasm" to EXCEPTIONS_MODULE))
+        assertEquals(EXIT_FAILURE, runCli(listOf("run", "e.wasm", "double", "-4"), io))
+        assertEquals(listOf("kwa: e.wasm: uncaught exception: -4"), io.err)
+        assertTrue(io.out.isEmpty())
+        assertEquals(EXIT_OK, runCli(listOf("run", "e.wasm", "guard", "-4"), io))
+        assertEquals(listOf("-4"), io.out)
     }
 
     @Test
@@ -185,6 +208,43 @@ class RunTest {
             ),
             io.out,
         )
+    }
+
+    @Test
+    fun scriptTellsExceptionsFromTrapsAndResults() {
+        val double = "invoke - ${hex("double")}"
+        val script =
+            listOf(
+                "module 1 - ${hex("e.wasm")}",
+                "assert_exception 2 $double i32:4294967292",
+                "assert_exception 3 $double i32:4",
+                "assert_return 4 $double i32:4294967292 = i32:0",
+                "assert_trap 5 $double i32:4294967292 = ${hex("unreachable")}",
+                "module 6 - ${hex("trap.wasm")}",
+                "assert_exception 7 invoke - ${hex("trap")}",
+            ).joinToString("\n")
+        val files = mapOf("s" to script.encodeToByteArray(), "e.wasm" to EXCEPTIONS_MODULE, "trap.wasm" to TRAP_MODULE)
+        val io = RecordingIo(files)
+        assertEquals(EXIT_FAILURE, runCli(listOf("script", "s"), io))
+        assertEquals(
+            listOf(
+                "1 ok",
+                "2 ok",
+                "3 fail expected an exception, got i32:8",
+                "4 fail unexpected exception: uncaught exception",
+                "5 fail unexpected exception: uncaught exception",
+                "6 ok",
+                "7 fail unexpected trap: unreachable",
+            ),
+            io.out,
+        )
+    }
+
+    @Test
+    fun inspectPrintsTheTypeOfATag() {
+        val io = RecordingIo(mapOf("e.wasm" to EXCEPTIONS_MODULE))
+        assertEquals(EXIT_OK, runCli(listOf("inspect", "e.wasm"), io))
+        assertEquals("tag \"negative\" (param i32)", io.out.first())
     }
 
     @Test

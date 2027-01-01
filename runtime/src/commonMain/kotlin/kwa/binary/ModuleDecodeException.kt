@@ -58,6 +58,9 @@ public enum class DecodeError {
 
     /** A tag uses an attribute other than the defined exception attribute. */
     InvalidTagAttribute,
+
+    /** A clause of a `try_table` is none of the four catch forms. */
+    InvalidCatchClause,
 }
 
 /** A binary that is not a well-formed module. [offset] is the byte position of the offending item. */

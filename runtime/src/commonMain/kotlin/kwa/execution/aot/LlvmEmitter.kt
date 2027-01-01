@@ -65,6 +65,8 @@ private fun instructionReason(
         is Instruction.TableCopy, is Instruction.TableGrow, is Instruction.TableSize, is Instruction.TableFill,
         -> "table instructions"
         is Instruction.MemoryInit, is Instruction.DataDrop -> "passive data segments"
+        is Instruction.TryTable, is Instruction.Throw, Instruction.ThrowRef -> "exception instructions"
+        is Instruction.ReturnCall, is Instruction.ReturnCallIndirect -> "tail calls"
         else -> null
     }
 

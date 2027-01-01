@@ -21,13 +21,13 @@ command-line tool, `kwa`.
 
 ## What works today
 
-- **Decoding.** WebAssembly 2.0 binaries without SIMD; malformed input is rejected with a reason
+- **Decoding.** WebAssembly 2.0 binaries without SIMD, plus exception handling and tail calls; malformed input is rejected with a reason
   and a byte offset. See [[decoder]].
 - **Validation.** Modules are checked against the specification's type system. See
   [[validation]].
 - **Execution.** An interpreter over register bytecode with fused instructions: instantiation,
-  linking, calls, memory, tables, globals and traps, with an optional gas limit, memory cap
-  and table cap per store. See [[execution]].
+  linking, calls, tail calls, memory, tables, globals, exceptions and traps, with an optional gas limit,
+  memory cap and table cap per store. See [[execution]].
 - **Ahead-of-time compilation.** `kwa compile` lowers a module to LLVM IR, builds a shared
   library with clang and writes a `.cwasm` artifact that `kwa run --allow-precompiled` loads.
   Functions the compiler does not support stay in the interpreter. See [[aot]].
@@ -48,13 +48,14 @@ The README's [phased roadmap](../README.md#phased-roadmap) and
 yet, among others:
 
 - SIMD (`v128`), task T11; `simd/` is the one entry of `testdata/spec-skip.txt`.
-- The exception-handling proposal (T10), WasmGC (T06, T07), threads (T12).
+- WasmGC (T06, T07), threads (T12).
 - The Component Model, WASI preview 2 and `wasi:http` (T20); the steps are in
   [[wasi#Preview 2, the Component Model and `wasi:http`|wasi.md]].
 - A JIT (T18), debug information (T13) and profiling (T19).
 
-Kotlin/Wasm guests need WasmGC and exception handling, so they are not supported yet beyond
-what a plain preview 1 module needs.
+Kotlin/Wasm guests need WasmGC, so they are not supported yet beyond what a plain preview 1 module
+needs. Exceptions work in the encoding `wasmWasi` uses by default; the legacy encoding of `wasmJs` is
+not supported ([[0008-exception-handling|decision 0008]]).
 
 ## Dependencies
 

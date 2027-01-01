@@ -45,14 +45,16 @@ From the command line, `kwa validate <file.wasm>...` decodes and validates files
 ## What is checked
 
 The feature set is the one the decoder accepts: the MVP with sign extension, non-trapping
-float-to-int conversions, multi-value, bulk memory and reference types.
+float-to-int conversions, multi-value, bulk memory, reference types, exception handling and tail
+calls.
 
 **Module level** (`ModuleValidator`):
 
-- Every type, function, table, memory and global index used by an import, a function, an export, the
+- Every type, function, table, memory, global and tag index used by an import, a function, an export, the
   start function or a segment exists.
 - Limits have a minimum that does not exceed the maximum; a memory has at most 65536 pages (4 GiB);
   there is at most one memory, imported or defined.
+- A tag, imported or defined, has an existing function type without results.
 - Export names are unique. The start function has the type `[] -> []`.
 - Global initializers and segment offsets are constant expressions of the right type: only
   `*.const`, `ref.null`, `ref.func` and `global.get` of an imported immutable global.
@@ -70,12 +72,17 @@ over the instructions with a stack of operand types and a stack of control frame
   the promised results are on the stack. An `if` without `else` must leave what it takes.
 - A branch must find the types its target label expects: the results of a block, the parameters of a
   loop.
-- After `unreachable`, `br`, `br_table` or `return` the rest of the block is unreachable code. It is
+- After `unreachable`, `br`, `br_table`, `return`, `throw`, `throw_ref` or a tail call the rest of the block is unreachable code. It is
   still checked, with the stack treated as holding any type that is asked for, as the specification
   requires.
 - Locals, memory alignments (at most the width of the access), `select` (numeric operands unless
   annotated with a reference type), `call_indirect` (a `funcref` table and an existing type) and the
   table and bulk-memory instructions follow the specification's rules.
+- `throw` takes the parameters of its tag. A `try_table` is a block; the label of each of its catch
+  clauses counts from outside it and must expect exactly what the clause leaves: the parameters of
+  its tag (none for `catch_all`), then an `exnref` for the `_ref` forms.
+- `return_call` and `return_call_indirect` take what the call takes, and the callee must return what
+  the function itself returns.
 
 ## Invalid modules
 
@@ -84,7 +91,7 @@ over the instructions with a stack of operand types and a stack of control frame
 | `ValidationError` | Meaning |
 | --- | --- |
 | `TypeMismatch` | An operand, a result or a constant expression has another type than its context requires |
-| `UnknownType`, `UnknownFunction`, `UnknownTable`, `UnknownMemory`, `UnknownGlobal`, `UnknownLocal`, `UnknownLabel`, `UnknownElementSegment`, `UnknownDataSegment` | An index that points at nothing |
+| `UnknownType`, `UnknownFunction`, `UnknownTable`, `UnknownMemory`, `UnknownGlobal`, `UnknownTag`, `UnknownLocal`, `UnknownLabel`, `UnknownElementSegment`, `UnknownDataSegment` | An index that points at nothing |
 | `InvalidLimits` | A minimum above its maximum |
 | `MemoryTooLarge` | A memory of more than 65536 pages |
 | `MultipleMemories` | More than one memory |
@@ -132,10 +139,11 @@ everything else is always rejected, either here or already by the decoder.
 - `ModuleValidatorTest` and `FunctionValidatorTest` build modules as objects with the helpers in
   `Modules.kt`, one rule per test, with valid modules next to the invalid ones so that a test cannot
   pass because everything is rejected.
+- `ExceptionValidationTest` does the same for tags, exception handling and tail calls.
 - The official core tests run through the linked executable with `scripts/spec.py`; see
   [[usage#Official core tests|usage.md]]. They are the main check that the validator accepts
-  exactly the valid modules: 1477 `assert_invalid` modules must be rejected by the validator, and
-  1243 valid modules must pass.
+  exactly the valid modules: 1494 `assert_invalid` modules must be rejected by the validator, and
+  1382 valid modules must pass.
 
 A new rule, or a bug fix, comes with a unit test that fails without it.
 
@@ -149,8 +157,5 @@ A new rule, or a bug fix, comes with a unit test that fails without it.
   does not keep offsets.
 - SIMD is not supported. The `v128` value type is accepted in types, but every vector instruction is
   rejected by the decoder, so no function can do anything with such a value. SIMD is task T11.
-- A local exception tag declaration must name an existing function type with no results. Its
-  parameters may be any already-supported value type. This does not validate or execute exception
-  handling instructions, or support tag imports/exports.
-- Threads, 64-bit memories, multiple memories, tail calls and GC remain unsupported. The README
+- Threads, 64-bit memories, multiple memories and GC remain unsupported. The README
   [roadmap](../README.md#phased-roadmap) schedules them.

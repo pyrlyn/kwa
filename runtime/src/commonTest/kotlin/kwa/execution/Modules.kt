@@ -37,6 +37,7 @@ internal fun Module.copy(
         code = code,
         data = data,
         customSections = customSections,
+        tags = tags,
     )
 
 /** Function 0 of [module] (the first defined one, after the imports) exported as [MAIN]. */

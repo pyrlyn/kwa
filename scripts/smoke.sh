@@ -112,6 +112,13 @@ expect_in run-out-of-bounds err "trap: out of bounds memory access"
 run run-exhaustion "$EXIT_FAILURE" run "$root/testdata/run.wasm" fac 1000000
 expect_in run-exhaustion err "trap: call stack exhausted"
 
+# Exceptions (docs/execution.md#exceptions): one the module catches, and one that nobody does.
+run run-caught "$EXIT_OK" run "$root/testdata/exceptions.wasm" outer -4
+expect_in run-caught out "-3"
+run run-uncaught "$EXIT_FAILURE" run "$root/testdata/exceptions.wasm" double -4
+expect_in run-uncaught err "uncaught exception: -4"
+expect_empty run-uncaught out
+
 # `run` provides only the WASI imports.
 run run-unlinkable "$EXIT_FAILURE" run "$root/testdata/exports.wasm" add 1 2
 expect_in run-unlinkable err "cannot link: unknown import: env.log"
@@ -182,6 +189,15 @@ run aot-not-an-artifact "$EXIT_FAILURE" run --allow-precompiled "$root/testdata/
 expect_in aot-not-an-artifact err "malformed artifact"
 run aot-gas "$EXIT_USAGE" run --allow-precompiled --gas 100 "$work/run.cwasm" fac 1
 expect_in aot-gas err "native code does not meter gas"
+
+# Functions with exception instructions stay in the interpreter, also between native frames.
+run aot-exceptions-compile "$EXIT_OK" compile "$root/testdata/exceptions.wasm" -o "$work/exceptions.cwasm"
+expect_in aot-exceptions-compile out "2 of 4 functions compiled to native code"
+expect_in aot-exceptions-compile out "func 0: interpreter: exception instructions"
+run aot-caught "$EXIT_OK" run --allow-precompiled "$work/exceptions.cwasm" outer -4
+expect_in aot-caught out "-3"
+run aot-uncaught "$EXIT_FAILURE" run --allow-precompiled "$work/exceptions.cwasm" double -4
+expect_in aot-uncaught err "uncaught exception: -4"
 
 # WASI commands as native code: the imports go through the callbacks, proc_exit crosses native frames.
 run aot-wasi-compile "$EXIT_OK" compile "$root/testdata/wasi/hello.wasm" -o "$work/hello.cwasm"

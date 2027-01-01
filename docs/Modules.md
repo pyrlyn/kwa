@@ -22,7 +22,7 @@ with `explicitApi()`, so its public surface is declared on purpose. Its packages
 [runtime/src/commonMain/kotlin/kwa/module/](../runtime/src/commonMain/kotlin/kwa/module)
 
 The decoded module model. `Module` holds the content of every section and the index spaces
-(`functionSpace`, `tableSpace`, `memorySpace`, `globalSpace`). `Types.kt` has `ValueType`,
+(`functionSpace`, `tableSpace`, `memorySpace`, `globalSpace`, `tagSpace`). `Types.kt` has `ValueType`,
 `FunctionType`, `Limits`, `TableType`, `MemoryType` and `GlobalType`; `Instruction.kt` the
 instruction model and `ConstExpression`; `Operators.kt` the numeric, load and store operators.
 Depends on nothing.
@@ -55,6 +55,7 @@ The store, instantiation and the interpreter.
 | `Store.kt` | `Store`, `StoreLimits`, the externs `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance`, and the size constants. |
 | `Instance.kt` | `Store.instantiate`, `ImportResolver`, `ModuleInstance`. |
 | `Values.kt` | `Value`, `Trap`, `TrapKind`, `HostExit`, `LinkException`. |
+| `Exceptions.kt` | `TagInstance`, `ExceptionInstance`, `GuestException`, and the list behind `exnref` values. |
 | `Compiler.kt` | Translation of a function's stack code into register code (internal). |
 | `Opcodes.kt` | The register instruction set and `disassemble` (internal). |
 | `Interpreter.kt` | The interpreter loop (internal). |
@@ -126,6 +127,7 @@ The commands, options and exit statuses are documented in [[usage#Commands|usage
 - [testdata/](../testdata): committed `.wasm` fixtures with their `.wat` sources, the skip lists
   `spec-skip.txt` and `wasi-skip.txt`, the Rust guest under `testdata/wasi/guest`, and modules that
   once failed the fuzzer under `testdata/fuzz`.
-- `third_party/spec` and `third_party/wasi-testsuite`: the official test suites as submodules.
+- `third_party/spec`, `third_party/exception-handling` and `third_party/wasi-testsuite`: the official
+  test suites as submodules.
 
 How to run them is in [[usage#Tests|usage.md]].

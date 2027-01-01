@@ -1,12 +1,14 @@
 package kwa.execution.aot
 
 import kwa.execution.mainFunction
+import kwa.module.BlockType
 import kwa.module.Instruction
 import kwa.module.LocalGroup
 import kwa.module.NumericOp
 import kwa.module.ConstExpression
 import kwa.module.Global
 import kwa.module.GlobalType
+import kwa.module.TagType
 import kwa.module.ValueType
 import kwa.validation.body
 import kwa.validation.testModule
@@ -55,6 +57,25 @@ class LlvmEmitterTest {
         assertEquals("more than one result", unsupportedReason(twoResults, twoResults.types[0], twoResults.code[0]))
         val reference = mainFunction(parameters = listOf(ValueType.ExternRef))
         assertEquals("a parameter, result or local of type externref", unsupportedReason(reference, reference.types[0], reference.code[0]))
+    }
+
+    @Test
+    fun functionsWithExceptionsOrTailCallsAreLeftToTheInterpreter() {
+        val around =
+            testModule(
+                types = listOf(kwa.module.FunctionType(emptyList(), emptyList())),
+                tags = listOf(TagType(1u)),
+            )
+
+        fun reason(vararg instructions: Instruction): Map<Int, String> {
+            val module = mainFunction(*instructions, around = around)
+            validateModule(module)
+            return emitLlvmModule(module, TRIPLE).fallbacks
+        }
+        val exceptions = mapOf(0 to "exception instructions")
+        assertEquals(exceptions, reason(Instruction.Throw(0u)))
+        assertEquals(exceptions, reason(Instruction.TryTable(BlockType.Empty, emptyList()), Instruction.End))
+        assertEquals(mapOf(0 to "tail calls"), reason(Instruction.ReturnCall(0u)))
     }
 
     @Test

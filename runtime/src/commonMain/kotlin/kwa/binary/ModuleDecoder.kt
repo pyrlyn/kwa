@@ -173,6 +173,7 @@ internal fun valueTypeOf(code: Int): ValueType? =
         TYPE_V128 -> ValueType.V128
         TYPE_FUNCREF -> ValueType.FuncRef
         TYPE_EXTERNREF -> ValueType.ExternRef
+        TYPE_EXNREF -> ValueType.ExnRef
         else -> null
     }
 
@@ -238,6 +239,7 @@ private fun ByteReader.readExternalKind(): ExternalKind {
         KIND_TABLE -> ExternalKind.Table
         KIND_MEMORY -> ExternalKind.Memory
         KIND_GLOBAL -> ExternalKind.Global
+        KIND_TAG -> ExternalKind.Tag
         else -> fail(DecodeError.InvalidExternalKind, "malformed import or export kind ${hex(kind)}", at)
     }
 }
@@ -251,6 +253,7 @@ private fun ByteReader.readImport(): Import {
             ExternalKind.Table -> ImportDescriptor.Table(readTableType())
             ExternalKind.Memory -> ImportDescriptor.Memory(MemoryType(readLimits()))
             ExternalKind.Global -> ImportDescriptor.Global(readGlobalType())
+            ExternalKind.Tag -> ImportDescriptor.Tag(readTagType())
         }
     return Import(module, name, descriptor)
 }

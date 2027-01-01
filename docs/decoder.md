@@ -45,17 +45,17 @@ project enables.
 
 ## What is decoded
 
-The module structure of WebAssembly 2.0 plus local exception tag declarations, and the WebAssembly
-2.0 instructions without the vector (SIMD) ones:
+The module structure of WebAssembly 2.0 plus exception tags, and the WebAssembly 2.0 instructions
+without the vector (SIMD) ones, plus exception handling and tail calls:
 
 | Section | Result in `Module` |
 | --- | --- |
 | Type | `types`: function types, with any number of results |
-| Import | `imports`: functions, tables, memories and globals |
+| Import | `imports`: functions, tables, memories, globals and tags |
 | Function | `functions`: the type index of each defined function |
-| Table | `tables`: `funcref` or `externref`, with limits |
+| Table | `tables`: `funcref`, `externref` or `exnref`, with limits |
 | Memory | `memories`: limits in 64 KiB pages |
-| Tag (13) | `tags`: local exception declarations, each with a zero attribute and a function type index |
+| Tag (13) | `tags`: exception tag declarations, each with a zero attribute and a function type index |
 | Global | `globals`: type, mutability and the initializer expression |
 | Export | `exports`: name, kind and index |
 | Start | `start`: the function index, or `null` |
@@ -65,17 +65,17 @@ The module structure of WebAssembly 2.0 plus local exception tag declarations, a
 | Data | `data`: active (default or explicit memory) and passive segments |
 | Custom | `customSections`: name and raw content, in file order |
 
-`Module.functionType`, `tableType`, `memoryType` and `globalType` look an index up in the matching
+`Module.functionType`, `tableType`, `memoryType`, `globalType` and `tagType` look an index up in the matching
 index space (imports first, then definitions) and return `null` when the index is out of range.
-`Module.functionSpace`, `tableSpace`, `memorySpace` and `globalSpace` are those index spaces as
-lists.
+`Module.functionSpace`, `tableSpace`, `memorySpace`, `globalSpace` and `tagSpace` are those index
+spaces as lists. The type of a tag is a function type whose parameters are what an exception carries.
 
 ### Instructions
 
 A function body (`FunctionBody.instructions`) and a constant expression
 (`ConstExpression.instructions`) are lists of `kwa.module.Instruction`, in the order of the binary.
 
-- The list is flat. `block`, `loop` and `if` are instructions that open a block, `Instruction.Else`
+- The list is flat. `block`, `loop`, `if` and `try_table` are instructions that open a block, `Instruction.Else`
   and `Instruction.End` are instructions that close one; nothing is nested. The `end` that closes the
   whole expression is not stored.
 - Instructions that differ only in their operator share a class: `Instruction.Numeric(op)` with one
@@ -89,7 +89,8 @@ A function body (`FunctionBody.instructions`) and a constant expression
 
 Supported: the MVP, sign extension, non-trapping float-to-int conversions (`0xFC 0`–`7`),
 multi-value block types, bulk memory and reference types (`0xFC 8`–`17`, `ref.*`, `table.*`, typed
-`select`).
+`select`), exception handling (`throw` `0x08`, `throw_ref` `0x0A`, `try_table` `0x1F` with its catch
+clauses, `exnref` `0x69`) and tail calls (`return_call` `0x12`, `return_call_indirect` `0x13`).
 
 ### Left for later tasks
 
@@ -98,9 +99,10 @@ multi-value block types, bulk memory and reference types (`0xFC 8`–`17`, `ref.
 - **Vector instructions.** The `v128` value type is decoded, but every instruction with the `0xFD`
   prefix is reported as `InvalidOpcode`. SIMD is task T11.
 - **Custom sections.** They are kept but not interpreted, including the `name` section.
-- **Exception declarations only.** The tag section appears after memory and before global. This
-  frontend step records local declarations; tag imports and exports, `try_table`, `throw`,
-  `throw_ref`, `exnref` and execution are not implemented.
+- **The legacy exception encoding.** `try`, `catch`, `rethrow`, `delegate` and `catch_all` (`0x06`,
+  `0x07`, `0x09`, `0x18`, `0x19`) are reported as `InvalidOpcode` with a message that names the
+  encoding, so that a module built for it is easy to tell from a broken one. Why:
+  [[0008-exception-handling|decision 0008]].
 - **Other newer features.** Shared memories (threads), 64-bit memories and tables, and the type
   forms and reference types of the GC proposal remain unsupported. The README
   [roadmap](../README.md#phased-roadmap) schedules them.
@@ -144,6 +146,7 @@ The input is untrusted. Whatever the bytes are, `decodeModule` either returns a 
 | `MissingEnd` | A function body or a constant expression ends before the `end` that closes it |
 | `FunctionSizeMismatch` | A function body has bytes left after the `end` that closes it |
 | `InvalidOpcode` | An unknown opcode, including those of features that are not supported yet |
+| `InvalidCatchClause` | A catch clause of a `try_table` is of an unknown kind |
 | `InvalidBlockType` | A block type that is neither empty, nor a value type, nor a type index |
 | `ZeroByteExpected` | A byte the format reserves (after `memory.size`, `memory.grow`, `memory.init`, `memory.copy`, `memory.fill`) is not zero |
 | `InvalidAlignment` | A load or store with an alignment exponent of 32 or more |

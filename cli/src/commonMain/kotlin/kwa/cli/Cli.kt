@@ -66,8 +66,9 @@ internal val USAGE =
 
     Exit status: 0 on success, 1 if a file cannot be read, is not a well-formed module
     or (validate, run, compile) is not a valid one, if an artifact is refused, if the
-    module cannot be instantiated or compiled, if the call traps or if a script command
-    fails, 2 on a usage error. A WASI command exits with the status it passes to proc_exit.
+    module cannot be instantiated or compiled, if the call traps or ends in an exception
+    nobody catches or if a script command fails, 2 on a usage error. A WASI command exits
+    with the status it passes to proc_exit.
     """.trimIndent()
 
 internal class FileReadException(
@@ -179,6 +180,7 @@ internal fun describeExport(
                 module.tableType(export.index)?.let { " ${it.elementType.text}${describeLimits(it.limits)}" }
             ExternalKind.Memory -> module.memoryType(export.index)?.let { describeLimits(it.limits) }
             ExternalKind.Global -> module.globalType(export.index)?.let(::describeGlobalType)
+            ExternalKind.Tag -> module.tagType(export.index)?.let(::describeFunctionType)
         }
     // The module is decoded but not validated, so an export may name something that does not exist.
     return "${export.kind.text} ${quote(export.name)}${detail ?: " <unresolved index ${export.index}>"}"

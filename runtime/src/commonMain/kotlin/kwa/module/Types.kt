@@ -11,9 +11,12 @@ public enum class ValueType(
     V128("v128"),
     FuncRef("funcref"),
     ExternRef("externref"),
+
+    /** A reference to a caught exception, or null (exception handling). */
+    ExnRef("exnref"),
     ;
 
-    public val isReference: Boolean get() = this == FuncRef || this == ExternRef
+    public val isReference: Boolean get() = this == FuncRef || this == ExternRef || this == ExnRef
 }
 
 public data class FunctionType(
@@ -49,7 +52,7 @@ public data class GlobalType(
     val mutable: Boolean,
 )
 
-/** The four kinds of definition a module can import or export. [text] is the text-format keyword. */
+/** The five kinds of definition a module can import or export. [text] is the text-format keyword. */
 public enum class ExternalKind(
     public val text: String,
 ) {
@@ -57,4 +60,5 @@ public enum class ExternalKind(
     Table("table"),
     Memory("memory"),
     Global("global"),
+    Tag("tag"),
 }

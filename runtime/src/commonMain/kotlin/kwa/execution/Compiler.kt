@@ -1,6 +1,7 @@
 package kwa.execution
 
 import kwa.module.BlockType
+import kwa.module.CatchClause
 import kwa.module.FunctionBody
 import kwa.module.FunctionType
 import kwa.module.Instruction
@@ -17,6 +18,21 @@ import kwa.module.ValueType
  */
 internal const val MAX_CONSTANT_REGISTERS = 64
 
+/** One catch clause of a `try_table`, for the code positions from [from] up to but not including [to]. */
+internal class ExceptionHandler(
+    val from: Int,
+    val to: Int,
+    /** The index of the tag it catches, or null when it catches every exception. */
+    val tag: Int?,
+    /** Whether the exception itself follows its values. */
+    val withReference: Boolean,
+    /** The first of the consecutive registers that receive the values. */
+    val destination: Int,
+) {
+    /** Where the code goes on. */
+    var target = UNRESOLVED
+}
+
 /** A function body, ready for the interpreter. */
 internal class CompiledFunction(
     val code: IntArray,
@@ -31,6 +47,8 @@ internal class CompiledFunction(
     val frameInit: LongArray,
     /** How many registers one frame of this function uses: locals, constants and operand slots. */
     val frameSize: Int,
+    /** The catch clauses, inner blocks before the blocks around them: the first that matches is the one. */
+    val handlers: Array<ExceptionHandler>,
 )
 
 /** How many locals [body] declares: the sum of its groups, which a few bytes can put in the billions. */
@@ -83,7 +101,7 @@ private const val NONE = -1
 /** A placeholder for a branch target that is patched when its label is reached. */
 private const val UNRESOLVED = -1
 
-private enum class FrameKind { FUNCTION, BLOCK, LOOP, IF }
+private enum class FrameKind { FUNCTION, BLOCK, LOOP, IF, TRY }
 
 /** One open block at compile time. */
 private class ControlFrame(
@@ -92,11 +110,17 @@ private class ControlFrame(
     val height: Int,
     val parameters: Int,
     val results: Int,
-    /** For a loop: the code position its branches jump to. */
+    /** For a loop: the code position its branches jump to. For a `try_table`: where its code starts. */
     val start: Int,
 ) {
     /** Code positions of branch targets to patch with the position after `end`. */
     val patches = ArrayList<Int>()
+
+    /** The catch clauses that branch to this label, to patch the same way. */
+    val catches = ArrayList<ExceptionHandler>()
+
+    /** For a `try_table`: its clauses, each with the block its label names. */
+    var clauses: List<Pair<CatchClause, ControlFrame>> = emptyList()
 
     /** For an `if`: the position of the target that skips to `else`, until it is patched. */
     var elsePatch = NONE
@@ -154,6 +178,7 @@ private class FunctionCompiler(
     private var maxHeight = 0
 
     private val frames = ArrayList<ControlFrame>()
+    private val handlers = ArrayList<ExceptionHandler>()
 
     /** True after an unconditional branch until the end of the block: such code is skipped. */
     private var unreachable = false
@@ -203,6 +228,7 @@ private class FunctionCompiler(
             emitReturn()
         }
         closeRun()
+        compileCaughtReturn()
 
         val locals = body.locals.flatMap { group -> List(group.count.toInt()) { group.type } }
         val frameInit = LongArray(locals.size + constantValues.size)
@@ -215,6 +241,7 @@ private class FunctionCompiler(
             resultCount = type.results.size,
             frameInit = frameInit,
             frameSize = base + maxHeight,
+            handlers = handlers.toTypedArray(),
         )
     }
 
@@ -530,7 +557,7 @@ private class FunctionCompiler(
 
     private fun skip(instruction: Instruction) {
         when (instruction) {
-            is Instruction.Block, is Instruction.Loop, is Instruction.If -> {
+            is Instruction.Block, is Instruction.Loop, is Instruction.If, is Instruction.TryTable -> {
                 skippedDepth++
             }
 
@@ -566,13 +593,52 @@ private class FunctionCompiler(
 
     private fun compileEnd() {
         val frame = frames.removeAt(frames.lastIndex)
+        for ((clause, target) in frame.clauses) addHandler(frame, clause, target)
         if (!unreachable) emitTransfer(frame.results, frame.height)
         // Only a label that branches reach starts a run; straight fall-through continues one.
-        val label = if (frame.elsePatch != NONE || frame.patches.isNotEmpty()) startRun() else size
+        val targeted = frame.elsePatch != NONE || frame.patches.isNotEmpty() || frame.catches.isNotEmpty()
+        val label = if (targeted) startRun() else size
         if (frame.elsePatch != NONE) code[frame.elsePatch] = label
         for (at in frame.patches) code[at] = label
+        for (handler in frame.catches) handler.target = label
         resetTo(frame.height, frame.height + frame.results)
         unreachable = false
+    }
+
+    // Exceptions. A `try_table` costs nothing when nothing is thrown: its clauses are entries in a
+    // side table, looked up by code position, and the block itself is a plain block. Every value
+    // below a label is in its own slot from the start of the labelled block on, so a clause only has
+    // to put the exception's values above them.
+
+    private fun compileTryTable(instruction: Instruction.TryTable) {
+        // The labels of the clauses count from outside the block.
+        val clauses = instruction.catches.map { it to label(it.label.toInt()) }
+        val (parameters, results) = arity(instruction.type)
+        materializeAll()
+        val frame = ControlFrame(FrameKind.TRY, height - parameters, parameters, results, size)
+        frame.clauses = clauses
+        frames += frame
+    }
+
+    /** Adds the handler of [clause] for the code of [block], which ends here, branching to [target]. */
+    private fun addHandler(
+        block: ControlFrame,
+        clause: CatchClause,
+        target: ControlFrame,
+    ) {
+        val destination = slot(target.height)
+        val handler = ExceptionHandler(block.start, size, clause.tag?.toInt(), clause.withReference, destination)
+        if (target.kind == FrameKind.LOOP) handler.target = target.start else target.catches += handler
+        handlers += handler
+    }
+
+    /** The code that returns the values of an exception, for the clauses whose label is the function's own. */
+    private fun compileCaughtReturn() {
+        val function = frames.first()
+        if (function.catches.isEmpty()) return
+        for (handler in function.catches) handler.target = size
+        resetTo(0, function.results)
+        emitReturn()
     }
 
     // Instructions.
@@ -605,6 +671,20 @@ private class FunctionCompiler(
 
             is Instruction.If -> {
                 openIf(instruction.type, OP_BR_NEZ, pop(), NONE)
+            }
+
+            is Instruction.TryTable -> {
+                compileTryTable(instruction)
+            }
+
+            is Instruction.Throw -> {
+                emit(OP_THROW, instruction.tag.toInt(), arguments(module.tagType(instruction.tag)!!.parameters.size))
+                unreachable = true
+            }
+
+            Instruction.ThrowRef -> {
+                emit(OP_THROW_REF, pop())
+                unreachable = true
             }
 
             Instruction.Else -> {
@@ -646,6 +726,21 @@ private class FunctionCompiler(
                 emit(OP_CALL_INDIRECT, instruction.type.toInt(), instruction.table.toInt(), index)
                 emit(frame)
                 repeat(callee.results.size) { push(slot(height)) }
+            }
+
+            is Instruction.ReturnCall -> {
+                val callee = module.functionType(instruction.function)!!
+                emit(OP_RETURN_CALL, instruction.function.toInt(), arguments(callee.parameters.size))
+                unreachable = true
+            }
+
+            is Instruction.ReturnCallIndirect -> {
+                val callee = module.types[instruction.type.toInt()]
+                val index = pop()
+                val arguments = arguments(callee.parameters.size)
+                emit(OP_RETURN_CALL_INDIRECT, instruction.type.toInt(), instruction.table.toInt(), index)
+                emit(arguments)
+                unreachable = true
             }
 
             is Instruction.RefNull -> {

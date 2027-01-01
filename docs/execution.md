@@ -14,15 +14,18 @@ test it, its speed and its limits. The
 design is recorded in [[0003-interpreter|decision 0003]] (the engine),
 [[0004-register-bytecode|decision 0004]] (its register code) and
 [[0005-operand-variants-and-limits|decision 0005]] (constant operand forms, gas and the
-memory cap).
+memory cap) and [[0008-exception-handling|decision 0008]] (exceptions).
 
 ## What runs
 
-The whole WebAssembly 2.0 instruction set except SIMD — the set the [[validation|validator]]
+The whole WebAssembly 2.0 instruction set except SIMD, plus exception handling and tail calls — the set the [[validation|validator]]
 accepts:
 
 - control flow: `unreachable`, `nop`, `block`, `loop`, `if`/`else`, `br`, `br_if`, `br_table`,
   `return`, `call`, `call_indirect`, with multi-value block types;
+- exceptions: `try_table`, `throw`, `throw_ref`, with tags imported and exported; see
+  [[#Exceptions]];
+- tail calls: `return_call`, `return_call_indirect`, which take no stack however long the chain is;
 - locals, globals, `drop`, `select` (typed and untyped);
 - every numeric operator of `i32`, `i64`, `f32` and `f64`, sign extension, and the trapping and the
   saturating float-to-integer conversions;
@@ -58,17 +61,52 @@ val results: List<Value> = instance.invoke("add", listOf(Value.I32(2), Value.I32
 | `Store.instantiate(code.module, imports, precompiled = code)` | The same with native code loaded by `kwa.execution.aot.loadArtifact`; see [[aot]]. |
 | `ImportResolver` | `(module, name) -> Extern?`: where the imports come from. |
 | `ModuleInstance` | `exports`, `export(name)`, `invoke(name, arguments)`. |
-| `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance` | The externs; `Store.hostFunction`, `table`, `memory` and `global` create host-side ones. |
-| `Value` | A typed value at the boundary: `I32`, `I64`, `F32` and `F64` (raw bits, so NaN payloads survive), `FuncRef`, `ExternRef`. |
+| `FunctionInstance`, `TableInstance`, `MemoryInstance`, `GlobalInstance`, `TagInstance` | The externs; `Store.hostFunction`, `table`, `memory`, `global` and `tag` create host-side ones. |
+| `Value` | A typed value at the boundary: `I32`, `I64`, `F32` and `F64` (raw bits, so NaN payloads survive), `FuncRef`, `ExternRef`, `ExnRef`. |
 | `Trap` | Execution stopped; `kind` is a `TrapKind` whose `message` is the wording of the official tests. |
+| `GuestException` | An exception of the guest that no guest frame caught; see [[#Exceptions]]. |
 | `LinkException` | An import is missing (`unknown import`) or has another type (`incompatible import type`). |
 
 A host function that throws a `Trap` traps the guest with it; one that throws a `HostExit` (WASI's
-`proc_exit` throws `WasiExit`) stops the guest and reaches the caller of `invoke` unchanged; any
-other exception becomes a trap of kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
+`proc_exit` throws `WasiExit`) stops the guest and reaches the caller of `invoke` unchanged; one that
+throws a `GuestException` throws that exception into the guest, which can catch it; any other exception becomes a trap of kind `HostFunction` with the exception as its cause. After a trap the store and its instances stay
 usable, with whatever the guest wrote before it.
 
 `instantiate` expects a module that passed `validateModule`; it does not validate again.
+
+### Exceptions
+
+A guest throws an exception with a *tag* and the values the tag's type names; a `catch` clause names
+a tag and gets the values. Tags are compared by identity, so modules that catch each other's
+exceptions share one tag by import. The host takes part through three types:
+
+```kotlin
+val tag = store.tag(FunctionType(listOf(ValueType.I32), emptyList())) // or instance.export("tag") as TagInstance
+val parse = store.hostFunction(PARSE_TYPE) { args ->
+    val number = parse(args) ?: throw GuestException(store.exception(tag, listOf(Value.I32(ERROR_CODE))))
+    listOf(number)
+}
+try {
+    instance.invoke("main")
+} catch (uncaught: GuestException) {
+    if (uncaught.exception.tag === tag) println(uncaught.exception.arguments)
+}
+```
+
+| What happens in Kotlin code | What the guest sees |
+| --- | --- |
+| A host function throws `GuestException` | An exception it can catch with the tag, `catch_all` or not at all |
+| A host function throws any other exception | A trap of kind `HostFunction`. No clause catches it, `catch_all` included, so a bug in the host is never taken for an error the guest knows how to handle |
+| A host function throws a `Trap` or a `HostExit` (`proc_exit`) | The guest stops; no clause catches either |
+| `invoke` ends with a `GuestException` | Nobody caught the exception. In a host function it may be let through: a guest frame further out can then catch it |
+
+Traps are not exceptions: `catch_all` does not catch a division by zero or an exhausted stack.
+`throw_ref` of a null reference traps with `null exception reference`. A `GuestException` whose
+exception belongs to another store becomes a trap of kind `HostFunction`.
+
+Exception handling is always on. A module that does not use it pays nothing, and a `try_table` costs
+nothing until something is thrown. `return_call` out of a `try_table` leaves it first, so its clauses
+do not apply to the callee.
 
 ### Host deadlines
 
@@ -142,11 +180,22 @@ accept interruption requests. Test the native hand-off with `mise run check` on 
    the compiler computed, so the loop itself does no bounds checks of its own.
 7. **Traps.** Every trap is a Kotlin `Trap` exception thrown from the point of failure; it unwinds
    the interpreter, which is discarded.
-8. **Gas.** In a store with a gas limit, functions are compiled with a `gas n` instruction at the
+8. **Exceptions.** A `try_table` compiles to no instruction. Its clauses go to a table of the function:
+   the range of code positions they cover, the tag, the position to go on at and the register that
+   gets the first value. A throw looks the current position up in that table, inner blocks first,
+   then drops the frame and tries the caller at the position of its call, and so on. The operands
+   below the label are already in their own registers, so there is nothing else to restore. When the
+   last frame of the invocation is gone, a Kotlin `GuestException` carries the exception through the
+   host function or the native code that made the call, and the lookup goes on in the next
+   interpreter. An `exnref` is an index into a list of the store; when the list has grown large, the
+   entries that no frame, table or global refers to are reused, so a guest that catches exceptions in
+   an endless loop does not use up the host's memory.
+9. **Tail calls.** The arguments move down to the frame's base and the callee takes its place.
+10. **Gas.** In a store with a gas limit, functions are compiled with a `gas n` instruction at the
    start of every straight-line run of code: the function entry, every loop header, every label a
    branch reaches, and the fall-through after every conditional branch. `n` is the number of Wasm
    instructions in the run. Unmetered stores get code without `gas`, so they do not pay for it.
-9. **Interruption.** In an interruptible store, functions are compiled with an `interrupt` instruction
+11. **Interruption.** In an interruptible store, functions are compiled with an `interrupt` instruction
    at the function entry and at every loop header, after the `gas` there if any: every execution that
    does not end passes one of them again and again. It costs no gas. Other stores get code without it.
 
@@ -225,14 +274,19 @@ try {
   metered and unmetered code compute the same, where an interruptible store gets its checkpoints, and
   the memory cap, including a sub-page memory, and the table cap: a guest that grows a table without
   end stops at it, and two instances share it. `InterruptTest` (Linux and macOS, as it needs a second thread and the AOT trap codes)
-  interrupts a loop without calls and a call blocked in the host.
+  interrupts a loop without calls and a call blocked in the host. `ExceptionsTest` covers exceptions
+  and tail calls: which clause wins, what stays on the stack, frames dropped across functions, host
+  functions and nested invocations, what a clause must not catch (traps, `HostExit`, other Kotlin
+  exceptions), tags linked by type and compared by identity, `exnref` values in tables, globals and
+  the host's hands, the reuse of their entries, and a million tail calls in one frame.
   CLI tests for `run` (with `--gas`, `--max-memory` and `--max-table-elements`) and `script` are in
   `cli/src/commonTest/kotlin/kwa/cli/RunTest.kt`.
 - `scripts/smoke.sh` runs `kwa run` on `testdata/run.wasm`: results, multi-value output, traps,
-  stack exhaustion, a missing import and a bad argument; and on `testdata/bench.wasm`, the
+  stack exhaustion, a missing import and a bad argument; on `testdata/exceptions.wasm`: a caught and an
+  uncaught exception; and on `testdata/bench.wasm`, the
   [[#Speed|speed]] fixture, with small inputs.
 - `scripts/spec.py` runs every executing command of the official core tests (`assert_return`,
-  `assert_trap`, `assert_exhaustion`, `assert_unlinkable`, `assert_uninstantiable`, `action`,
+  `assert_trap`, `assert_exhaustion`, `assert_exception`, `assert_unlinkable`, `assert_uninstantiable`, `action`,
   `register`) and prints pass and fail counts per script; see [[usage#Official core tests|usage]].
 
 ```sh
