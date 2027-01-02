@@ -16,6 +16,7 @@ the intended architecture, the phased roadmap and the implementation task list.
 - [[Overview]]: what KWA is, what works today and what is planned.
 - [[Architecture]]: the components as built and how a module flows through them.
 - [[Modules]]: the Gradle modules and Kotlin packages, with their entry points.
+- [[remaining-work|Remaining work]]: what is left, by priority, with links to issues and task cards.
 
 ## Build and use
 
